@@ -48,7 +48,7 @@ export function AssistantPanel({ theme, onChanged, onClose }: AssistantPanelProp
     setInput('')
     setWaiting(true)
     try {
-      const context = next.filter((m) => !m.failed).slice(-20).map(({ role, content }) => ({ role, content }))
+      const context = next.filter((m) => !m.failed).slice(-8).map(({ role, content }) => ({ role, content }))
       const result = await api.chat(context, pending)
       setPending(result.pending)
       setMessages((m) => [...m, { role: 'assistant', content: result.reply }])

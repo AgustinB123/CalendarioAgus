@@ -5,87 +5,39 @@ import { adminIndex, agendaContext, systemPrompt } from './_lib/chatContext.js'
 import { asksForInternals, outOfTokens, REFUSAL, safeReply } from './_lib/chatGuard.js'
 import { toolsFor } from './_lib/chatTools.js'
 import { handler, HttpError, json, readJson } from './_lib/http.js'
+import { AllProvidersFailed, askModel, hasModel, newAttempt, unavailable } from './_lib/models.js'
 import { getStore } from './_lib/store.js'
 
-// llama-3.3-70b-versatile fue retirado por Groq en agosto de 2026.
-const DEFAULT_MODEL = 'openai/gpt-oss-120b'
 const GUEST_BLOCK = 'En modo Invitado no puedo editar, mover ni borrar actividades: solo Agustín Brites, en Modo Admin, puede hacerlo. Sí puedo mostrarte horarios libres o ayudarte a agendar algo nuevo.'
 const MAX_ROUNDS = 3
-
-/** El proveedor agotó el cupo de tokens o de pedidos. */
-class OutOfTokens extends Error {
-  seconds: number
-  constructor(seconds: number) {
-    super('out_of_tokens')
-    this.seconds = seconds
-  }
-}
+/** Menos historial = menos tokens. La propuesta pendiente viaja aparte, en el prompt. */
+const MAX_HISTORY = 8
 
 interface ChatMessage {
   role: 'user' | 'assistant'
   content: string
 }
 
-interface ToolCall {
-  id: string
-  type: 'function'
-  function: { name: string; arguments: string }
-}
-
-interface ModelMessage {
-  content?: string | null
-  tool_calls?: ToolCall[]
-}
-
 function parseMessages(value: unknown): ChatMessage[] {
   if (!Array.isArray(value) || value.length === 0) throw new HttpError(400, 'invalid')
-  const messages = value.slice(-20).map((m: unknown) => {
+  const messages = value.slice(-MAX_HISTORY).map((m: unknown) => {
     const { role, content } = (m ?? {}) as Record<string, unknown>
     if ((role !== 'user' && role !== 'assistant') || typeof content !== 'string' || !content.trim()) throw new HttpError(400, 'invalid')
     return { role, content: content.slice(0, role === 'user' ? 300 : 2500) } as ChatMessage
   })
   if (messages.at(-1)!.role !== 'user') throw new HttpError(400, 'invalid')
+  // La conversación enviada empieza siempre por una consulta de la persona.
+  while (messages[0]!.role === 'assistant') messages.shift()
   return messages
 }
 
-async function askGroq(apiKey: string, messages: object[], tools: object[]): Promise<ModelMessage> {
-  const model = process.env.GROQ_MODEL || DEFAULT_MODEL
-  let response: Response
-  try {
-    response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model,
-        messages,
-        tools,
-        temperature: 0.2,
-        max_completion_tokens: 2000,
-        ...(model.includes('gpt-oss') && { reasoning_effort: 'low' }),
-      }),
-      signal: AbortSignal.timeout(15_000),
-    })
-  } catch {
-    throw new HttpError(502, 'assistant_unavailable')
-  }
-  if (!response.ok) {
-    // Solo estado y detalle de Groq; nunca la clave.
-    console.error(`Groq ${response.status}: ${(await response.text()).slice(0, 300)}`)
-    if (response.status === 429) throw new OutOfTokens(Number(response.headers.get('retry-after')))
-    throw new HttpError(response.status === 413 ? 429 : 502, 'assistant_unavailable')
-  }
-  const data = (await response.json()) as { choices?: { message?: ModelMessage }[] }
-  const message = data.choices?.[0]?.message
-  if (!message) throw new HttpError(502, 'assistant_unavailable')
-  return message
-}
-
 /** Deja que el modelo consulte o proponga. Nunca escribe en la base. */
-async function converse(apiKey: string, system: string, history: ChatMessage[], role: UserRole, events: EventItem[], categories: Category[]) {
+async function converse(system: string, history: ChatMessage[], role: UserRole, events: EventItem[], categories: Category[]) {
   const messages: object[] = [{ role: 'system', content: system }, ...history]
   const tools = toolsFor(role, categories)
+  const attempt = newAttempt()
   for (let round = 0; round < MAX_ROUNDS; round++) {
-    const answer = await askGroq(apiKey, messages, tools)
+    const answer = await askModel(attempt, messages, tools)
     const calls = (answer.tool_calls ?? []).slice(0, MAX_BATCH)
     if (!calls.length) {
       const reply = answer.content?.replaceAll('**', '').trim().slice(0, 3000)
@@ -119,7 +71,7 @@ async function converse(apiKey: string, system: string, history: ChatMessage[], 
     }
     messages.push(
       { role: 'assistant', content: answer.content ?? '', tool_calls: calls },
-      ...calls.map((call) => ({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(results.get(call.id) ?? { error: 'Sin resultado.' }) })),
+      ...calls.map((call) => ({ role: 'tool', tool_call_id: call.id, name: call.function.name, content: JSON.stringify(results.get(call.id) ?? { error: 'Sin resultado.' }) })),
     )
   }
   return { reply: 'No pude armarlo. ¿Me repetís los datos?' }
@@ -139,8 +91,7 @@ export const POST = handler(async (request) => {
 
   if (asksForInternals(history.at(-1)!.content)) return json({ reply: REFUSAL })
 
-  const apiKey = process.env.GROQ_API_KEY
-  if (!apiKey) throw new HttpError(503, 'assistant_unconfigured')
+  if (!hasModel()) throw new HttpError(503, 'assistant_unconfigured')
   // Protege la cuota de la clave frente a abusos.
   const mine = await store.hit(`chat:${clientKey(request)}`, 3600)
   const all = role === 'guest' ? await store.hit('chat:guests', 3600) : 0
@@ -154,9 +105,10 @@ export const POST = handler(async (request) => {
     pending ? JSON.stringify(pending.actions) : '',
   )
   try {
-    return json(await converse(apiKey, system, history, role, events, categories))
+    return json(await converse(system, history, role, events, categories))
   } catch (error) {
-    if (!(error instanceof OutOfTokens)) throw error
+    if (!(error instanceof AllProvidersFailed)) throw error
+    if (!error.limited) throw unavailable()
     // La propuesta sin confirmar se conserva: confirmar no gasta tokens.
     return json({ reply: outOfTokens(error.seconds), pending: pending ? body.pending : undefined })
   }

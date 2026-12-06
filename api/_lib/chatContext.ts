@@ -1,8 +1,12 @@
 import { addDays, longDate, now, range, toTime } from '../../src/lib/dates.js'
-import { DAY_END, DAY_START, freeSlots, getDay } from '../../src/lib/scheduleEngine.js'
+import { DAY_END, DAY_START, freeSlots, getDay, occursOn } from '../../src/lib/scheduleEngine.js'
 import type { Category, EventItem, UserRole } from '../../src/types/index.js'
 
-const DAYS = 21
+/** Días que se le muestran ya calculados; para otras fechas el modelo usa check_availability. */
+const DAYS = 14
+/** Actividades editables que se listan al Admin: las que ocurren en este período. */
+const INDEX_DAYS = 30
+const MAX_INDEX = 60
 
 /** Agenda ya calculada por el motor, para que el modelo no tenga que inferir repeticiones ni huecos. */
 export function agendaContext(events: EventItem[], categories: Category[]) {
@@ -32,10 +36,12 @@ export function agendaContext(events: EventItem[], categories: Category[]) {
   })
 }
 
-/** Identificadores para editar o borrar: solo se entregan al Admin. */
+/** Identificadores para editar o borrar: solo se entregan al Admin y solo de lo cercano. */
 export function adminIndex(events: EventItem[]) {
+  const dates = range(now().date, INDEX_DAYS)
+  const near = events.filter((e) => dates.some((d) => occursOn(e, d))).slice(0, MAX_INDEX)
   return JSON.stringify(
-    events.slice(0, 200).map((e) => ({ eventId: e.id, titulo: e.title, inicio: e.startDate, horario: e.schedule.allDay ? 'todo el día' : `${e.schedule.startTime}-${e.schedule.endTime}`, repeticion: e.recurrence })),
+    near.map((e) => ({ eventId: e.id, titulo: e.title, inicio: e.startDate, horario: e.schedule.allDay ? 'todo el día' : `${e.schedule.startTime}-${e.schedule.endTime}`, repeticion: e.recurrence })),
   )
 }
 
