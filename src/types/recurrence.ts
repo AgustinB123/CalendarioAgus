@@ -1,4 +1,4 @@
-import type { ISODate, Weekday } from './datetime'
+import type { ISODate, Weekday } from './datetime.js'
 
 /**
  * Regla de repetición. La primera ocurrencia es la `startDate` del evento.

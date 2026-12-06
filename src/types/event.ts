@@ -1,6 +1,6 @@
-import type { ISODate, ISODateTime, LocalTime } from './datetime'
-import type { RecurrenceConfig } from './recurrence'
-import type { UserRole } from './user'
+import type { ISODate, ISODateTime, LocalTime } from './datetime.js'
+import type { RecurrenceConfig } from './recurrence.js'
+import type { UserRole } from './user.js'
 
 /**
  * Horario de cada ocurrencia. `endDayOffset` son los días entre el inicio y el fin:
@@ -9,6 +9,15 @@ import type { UserRole } from './user'
 export type EventSchedule =
   | { allDay: true; endDayOffset: number }
   | { allDay: false; startTime: LocalTime; endTime: LocalTime; endDayOffset: number }
+
+export type ReminderChannel = 'push' | 'telegram' | 'whatsapp'
+
+export interface Reminder {
+  enabled: boolean
+  /** Anticipación respecto del inicio de cada ocurrencia. */
+  minutesBefore: number
+  channels: ReminderChannel[]
+}
 
 export interface EventItem {
   id: string
@@ -22,6 +31,7 @@ export interface EventItem {
   recurrence: RecurrenceConfig
   /** `true` si la superposición es intencional (opción en evaluación o choque aceptado). */
   allowOverlap: boolean
+  reminder?: Reminder
   createdAt: ISODateTime
   createdByRole: UserRole
   updatedAt?: ISODateTime

@@ -1,6 +1,9 @@
-import type { ISODateTime } from './datetime'
-import type { EventItem } from './event'
-import type { UserRole } from './user'
+import type { ISODate, ISODateTime } from './datetime.js'
+import type { EventItem } from './event.js'
+import type { UserRole } from './user.js'
+
+/** Alcance de un borrado: una fecha, una semana o la actividad completa. */
+export type DeleteScope = 'day' | 'week' | 'series'
 
 interface HistoryLogBase {
   id: string
@@ -11,17 +14,13 @@ interface HistoryLogBase {
   timestamp: ISODateTime
 }
 
-/** Estado del evento antes y después de la acción; `null` = no existía. */
-type Snapshots =
-  | { before: null; after: EventItem }
-  | { before: EventItem; after: EventItem }
-  | { before: EventItem; after: null }
-
+/** `before` y `after` son el estado del evento; `null` = no existía. */
 export type HistoryLog = HistoryLogBase &
   (
     | { action: 'create'; before: null; after: EventItem }
     | { action: 'update'; before: EventItem; after: EventItem }
-    | { action: 'delete'; before: EventItem; after: null }
+    /** Con `day` o `week` la actividad sigue existiendo y `dates` son las fechas excluidas. */
+    | { action: 'delete'; scope: DeleteScope; dates: ISODate[]; before: EventItem; after: EventItem | null }
     /** `undoneLogId` es el registro que se revirtió. */
-    | ({ action: 'undo'; role: 'admin'; undoneLogId: string } & Snapshots)
+    | { action: 'undo'; undoneLogId: string; before: EventItem | null; after: EventItem | null }
   )

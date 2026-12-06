@@ -1,0 +1,62 @@
+import { HttpError } from './http.js'
+import { toCategory, toEvent, toEventRow, toLog, toLogRow, type CategoryRow, type EventRow, type LogRow } from './rows.js'
+import type { Store } from './store.js'
+import { createServiceClient } from './supabase.js'
+
+function check<T>({ data, error }: { data: T; error: { code?: string; message: string } | null }): T {
+  if (!error) return data
+  // Duplicado o referencia rota: otro cambio llegó primero.
+  if (error.code === '23505' || error.code === '23503' || error.message.includes('last_category')) {
+    throw new HttpError(409, 'conflict')
+  }
+  throw new Error(`Supabase: ${error.message}`)
+}
+
+export function supabaseStore(url: string, key: string): Store {
+  const db = createServiceClient(url, key)
+  return {
+    demo: false,
+    async saveSubscription({ endpoint, keys }) {
+      check(await db.from('push_subscriptions').upsert({ endpoint, p256dh: keys.p256dh, auth: keys.auth }, { onConflict: 'endpoint' }))
+    },
+    async listSubscriptions() {
+      const rows = check(await db.from('push_subscriptions').select('endpoint,p256dh,auth').limit(100))
+      return (rows as { endpoint: string; p256dh: string; auth: string }[]).map((r) => ({ endpoint: r.endpoint, keys: { p256dh: r.p256dh, auth: r.auth } }))
+    },
+    async deleteSubscription(endpoint) {
+      check(await db.from('push_subscriptions').delete().eq('endpoint', endpoint))
+    },
+    async listCategories() {
+      const rows = check(await db.from('categories').select('id,name,color_hex').order('created_at').order('id'))
+      return (rows as CategoryRow[]).map(toCategory)
+    },
+    async insertCategory({ id, name, color }) {
+      check(await db.from('categories').insert({ id, name, color_hex: color }))
+    },
+    async listEvents() {
+      const rows: EventRow[] = []
+      // PostgREST limita cada respuesta: se pide por páginas.
+      for (let from = 0; ; from += 1000) {
+        const page = check(await db.from('events').select('*').order('created_at').order('id').range(from, from + 999)) as EventRow[]
+        rows.push(...page)
+        if (page.length < 1000) return rows.map(toEvent)
+      }
+    },
+    async listLogs(limit) {
+      const rows = check(await db.from('event_logs').select('*').order('seq', { ascending: false }).limit(limit))
+      return (rows as LogRow[]).reverse().map(toLog)
+    },
+    async apply(changes, deleteCategoryId) {
+      check(await db.rpc('apply_changes', {
+        p_changes: changes.map((c) => ({ event_id: c.eventId, event: c.event && toEventRow(c.event), log: toLogRow(c.log) })),
+        p_delete_category: deleteCategoryId ?? null,
+      }))
+    },
+    async hit(hitKey, windowSeconds) {
+      return check(await db.rpc('register_hit', { p_key: hitKey, p_window_seconds: windowSeconds })) as number
+    },
+    async clearHits(hitKey) {
+      check(await db.from('rate_limits').delete().eq('key', hitKey))
+    },
+  }
+}

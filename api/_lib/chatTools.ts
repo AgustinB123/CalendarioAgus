@@ -1,0 +1,61 @@
+import type { Category, UserRole } from '../../src/types/index.js'
+
+const text = (description: string) => ({ type: 'string', description })
+
+function eventFields(categories: Category[]) {
+  return {
+    title: text('Título'),
+    categoryId: { type: 'string', enum: categories.map((c) => c.id) },
+    date: text('Fecha de inicio YYYY-MM-DD'),
+    startTime: text('HH:mm, 24 h'),
+    endTime: text('HH:mm, 24 h'),
+    allDay: { type: 'boolean' },
+    location: text('Lugar'),
+    notes: text('Notas'),
+    recurrence: {
+      type: 'object',
+      properties: {
+        type: { type: 'string', enum: ['none', 'daily', 'weekly', 'dateRange', 'specificDates'] },
+        interval: { type: 'integer', description: 'Cada cuántos días o semanas' },
+        weekdays: { type: 'array', items: { type: 'integer' }, description: '0 = domingo … 6 = sábado' },
+        until: text('Último día YYYY-MM-DD'),
+        dates: { type: 'array', items: { type: 'string' }, description: 'Fechas adicionales para specificDates' },
+      },
+      required: ['type'],
+    },
+    reminder: {
+      type: 'object',
+      properties: {
+        minutesBefore: { type: 'integer' },
+        channels: { type: 'array', items: { type: 'string', enum: ['push', 'telegram', 'whatsapp'] } },
+      },
+      required: ['minutesBefore', 'channels'],
+    },
+  }
+}
+
+const tool = (name: string, description: string, properties: object, required: string[]) => ({
+  type: 'function',
+  function: { name, description, parameters: { type: 'object', properties, required } },
+})
+
+/** Un invitado ni siquiera recibe las herramientas de edición y borrado. */
+export function toolsFor(role: UserRole, categories: Category[]) {
+  const fields = eventFields(categories)
+  const tools = [
+    tool('check_availability', 'Choques y huecos de una fecha.', { date: fields.date, startTime: fields.startTime, endTime: fields.endTime }, ['date']),
+    tool('create_event', 'Prepara una actividad nueva. El sistema muestra el resumen y la guarda cuando la persona confirma.', fields, ['title', 'categoryId', 'date']),
+  ]
+  if (role === 'admin') {
+    const eventId = text('id de la actividad existente')
+    tools.push(
+      tool('update_event', 'Prepara un cambio. Mandá solo los campos que cambian.', { eventId, ...fields }, ['eventId']),
+      tool('delete_event', 'Prepara un borrado.', {
+        eventId,
+        scope: { type: 'string', enum: ['day', 'week', 'series'], description: 'Solo para actividades que se repiten' },
+        date: text('Fecha de la ocurrencia YYYY-MM-DD'),
+      }, ['eventId']),
+    )
+  }
+  return tools
+}

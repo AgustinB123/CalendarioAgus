@@ -1,4 +1,4 @@
-import type { Category } from '../types'
+import type { Category } from '../types/index.js'
 
 export const mockCategories: Category[] = [
   { id: 'work-study', name: 'Trabajo/Facultad', color: '#2563eb' },

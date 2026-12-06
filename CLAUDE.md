@@ -2,7 +2,14 @@
 
 ## Visión general del proyecto
 
-`mi-Calendario` es una agenda virtual personal online con asistente de IA (**Groq**), recurrencias flexibles, superposición intencional de actividades para evaluar opciones o conflictos, vista dual (**Calendario + Lista del día**), categorías con color, historial/deshacer y control de roles (**Invitado** vs. **Agustín Brites** con PIN).
+`mi-Calendario` es una agenda virtual personal online con el asistente de IA **AgusBot** (**Groq**), recordatorios por **Push/PWA, Telegram y WhatsApp**, recurrencias flexibles, superposición intencional de actividades para evaluar opciones o conflictos, vista dual (**Calendario + Lista del día**), categorías con color, historial/deshacer y control de roles (**Invitado** vs. **Agustín Brites** con PIN).
+
+## Plataformas objetivo: Web y Mobile
+
+La aplicación tiene que abrirse y verse excelente en **Web (escritorio)** y en **Mobile (celular)**. Todo cambio de interfaz se revisa en ambos.
+
+- **Escritorio:** aprovechar el ancho con columnas (calendario principal + panel lateral de resumen y espacios libres).
+- **Celular:** diseño mobile-first y táctil (objetivos de toque de ~40 px), con **cero scroll horizontal**.
 
 ## Arquitectura y orden de construcción
 
@@ -31,8 +38,16 @@
   - Permite acceder al historial de cambios y usar **Deshacer**.
 - **Recurrencias:** Soportar eventos sin recurrencia, diarios, semanales, días salteados / días de la semana específicos, rangos de días seguidos, "cada N días / semanas" y fechas excluidas. Los eventos pueden ser con horario, de todo el día o cruzar la medianoche.
 - **Superposición:** Permitir que coexistan actividades superpuestas (`allow_overlap`) cuando el usuario esté evaluando opciones o decida mantener un choque, mostrando qué eventos se superponen y sugiriendo huecos libres.
+- **Motor de agenda (`src/lib/scheduleEngine.ts`):** las actividades de todo el día son informativas (no ocupan horas ni generan choques). Los huecos libres se calculan entre 08:00 y 23:00 con **todas** las actividades, sin importar el filtro activo.
+- **Categorías dinámicas:** `mockCategories` es solo el valor inicial. Se guardan en Supabase y el servidor las valida. Cualquiera puede crear; solo Admin puede borrar, debe quedar al menos una y las actividades huérfanas pasan a `Personal` o a la primera disponible. La API exige sesión de admin para borrar y limita las altas de invitados.
 - **Categorías con color:** **Trabajo/Facultad**, **Deporte**, **Proyectos**, **Personal** (más opción _Todas_), integradas tanto en filtros visuales como en la clasificación del asistente de IA.
-- **Historial / Deshacer:** Registrar altas, ediciones, eliminaciones y acciones de deshacer con rol, actor, marca de tiempo y datos anteriores/nuevos.
+- **AgusBot:** nombre del asistente. `api/chat.ts` usa Groq con tool calling (`openai/gpt-oss-120b` por defecto; `llama-3.3-70b-versatile` está retirado). El rol sale de la cookie, nunca del cliente; `update_event` y `delete_event` solo existen para Admin. **El modelo nunca escribe:** una herramienta genera una propuesta firmada, el servidor redacta el resumen y la ejecuta solo si la persona confirma (`isConfirmation`), una única vez. Los cambios usan `api/_lib/agendaActions.ts`, igual que `/api/events`, y quedan en `event_logs`. Títulos, lugares y notas son entradas no confiables.
+- **Recordatorios:** `EventItem.reminder` guarda anticipación y canales. `api/notifications/test` envía pruebas reales (solo Admin, 20 por hora) y `subscribe` registra dispositivos Web Push. **El envío programado de recordatorios todavía no existe.** Antes de crearlo, limitar quién puede activar recordatorios (hoy un invitado puede). Credenciales solo en el servidor; no registrar URLs que las contengan.
+- **Interfaz sin detalles técnicos:** no mostrar en pantalla nombres de variables de entorno, etapas del proyecto ni proveedores de hosting. Lo simulado se indica con palabras simples. Los errores de avisos muestran un texto simple; los nombres de variables solo van al log del servidor.
+- **Identidad visual:** acentos dorados y amarillos sobre fondo oscuro, con buen contraste.
+- **Imágenes:** la app usa las copias de `public/images/banners/optimized/`; los originales quedan en `originales/` (ignorada por Git) y nunca van en `public/`. Los fondos son siempre decorativos, con baja opacidad y overlay oscuro. El tema por categoría está en `src/data/banners.ts`.
+- **Historial / Deshacer:** Registrar altas, ediciones, eliminaciones y acciones de deshacer con rol, actor, marca de tiempo y datos anteriores/nuevos. La lógica está en `src/lib/history.ts`; cada cambio y su registro se guardan en una sola transacción (`apply_changes`). El panel muestra los últimos 200.
+- **Borrado de series:** «solo este día» y «esta semana» (lunes a domingo de la ocurrencia elegida) agregan `excludedDates`; «toda la serie» elimina el evento. Solo Admin.
 
 ## Buenas prácticas de código y UX
 
@@ -49,11 +64,23 @@ Proteger la seguridad en **todo** cambio. Si un pedido la compromete, avisar ant
 - **El PIN se valida en el servidor** (`/api/auth/verify-pin`), con límite de intentos. Hasta que exista, no simularlo con un PIN real.
 - **Permisos en el servidor:** ocultar botones no es control de acceso. Cada operación de edición, borrado, historial y deshacer verifica el rol en la API y en las políticas RLS de Supabase.
 - **Entradas no confiables:** validar los datos de usuarios e invitados y las respuestas de la IA; no usar `dangerouslySetInnerHTML`. La IA nunca amplía los permisos del rol activo.
+- **Guardas de AgusBot (`api/_lib/chatGuard.ts`):** el prompt nunca incluye claves, variables de entorno ni el esquema. Se rechazan los pedidos sobre datos internos y se revisa cada respuesta del modelo. Si Groq agota el cupo, el chat avisa que se quedó sin tokens. Cualquier dato nuevo que se agregue al prompt se considera visible para un invitado.
 - **Antes de commitear:** revisar el diff, no incluir archivos `.env` y ejecutar `git` solo dentro de este repositorio.
+
+## Backend (Supabase + funciones en `api/`)
+
+- `supabase/schema.sql` es la fuente del esquema; debe poder ejecutarse más de una vez.
+- El navegador nunca habla con Supabase: todo pasa por `api/`, que usa `SUPABASE_SERVICE_ROLE_KEY`. RLS permite solo lectura pública de `categories` y `events`.
+- Toda ruta que edite, borre o muestre historial llama a `requireAdmin`. La sesión es una cookie `HttpOnly` firmada con `AUTH_SECRET`.
+- Los datos entrantes se reconstruyen con `src/lib/validation.ts`; id y autoría los pone el servidor.
+- Los módulos que usa `api/` (`api/`, `src/types`, parte de `src/lib` y `src/data`) importan con extensión `.js`: Vercel los ejecuta como ESM.
+- Sin variables de Supabase, solo `npm run dev` usa datos en memoria; en producción la API responde 503.
 
 ## Comandos y convenciones
 
 - Node 22.12+ (`.nvmrc`). `npm run dev`, `npm run typecheck`, `npm run lint`, `npm run build`.
 - Tailwind CSS v4 mediante `@tailwindcss/vite`; el tema se define en `src/index.css`.
 - Fechas `YYYY-MM-DD` y horas `HH:mm` en hora local de `America/Argentina/Buenos_Aires`; no derivar fechas con `toISOString()`.
+- Título visible de la app: «Agenda Agustín» (`mi-Calendario` es el nombre del proyecto).
+- Las horas se eligen y muestran en 24 h con `TimePicker24h`; no usar `<input type="time">`. `24:00` solo como hora de fin.
 - Botón de acceso admin: "Soy Agustín Brites".

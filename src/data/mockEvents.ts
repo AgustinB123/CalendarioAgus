@@ -1,10 +1,11 @@
-import type { EventItem } from '../types'
+import type { EventItem } from '../types/index.js'
 
 /** Datos ficticios para desarrollo. */
 export const mockEvents: EventItem[] = [
   // Sin recurrencia
   {
     id: 'dentist',
+    reminder: { enabled: true, minutesBefore: 60, channels: ['push', 'whatsapp'] },
     title: 'Turno con el dentista',
     categoryId: 'personal',
     startDate: '2026-12-09',

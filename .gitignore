@@ -19,3 +19,6 @@ dist-ssr/
 !.vscode/extensions.json
 !.vscode/settings.json
 *.log
+
+# Imágenes originales pesadas (la app usa las copias de public/)
+originales/
