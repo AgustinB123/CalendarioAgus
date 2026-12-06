@@ -15,7 +15,7 @@ Diseñada para abrirse y verse excelente tanto en **escritorio** (calendario pri
 - Alta de actividades; edición y borrado solo en modo admin.
 - Borrado de series por día, por semana o completo, con historial y **Deshacer** (modo admin).
 - Categorías propias con nombre y color; el modo admin puede eliminarlas. Se guardan en el navegador (cada dispositivo tiene las suyas).
-- **AgusBot**, asistente con IA (Groq): consulta disponibilidad y agenda conversando; en Modo Admin también edita y elimina. Siempre pide confirmación antes de guardar.
+- **AgusBot**, asistente con IA (Groq): consulta disponibilidad y agenda conversando; en Modo Admin también edita, elimina y crea categorías nuevas. Siempre pide confirmación antes de guardar.
 - Recordatorios por actividad (Push/PWA, Telegram, WhatsApp). Los avisos se envían solos antes de cada actividad (ver más abajo).
 
 Con Supabase configurado, actividades, categorías e historial se comparten entre dispositivos. Sin configurar, `npm run dev` usa datos ficticios en memoria.

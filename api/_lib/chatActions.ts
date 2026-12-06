@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
-import { diffDays, longDate, now, toMinutes, toTime, weekdayOf } from '../../src/lib/dates.js'
+import { diffDays, longDate, now, toTime, weekdayOf } from '../../src/lib/dates.js'
 import { datesInScope } from '../../src/lib/history.js'
 import { findConflicts, freeSlots, getDay } from '../../src/lib/scheduleEngine.js'
+import { MAX_CATEGORIES, nameError, normalize, PALETTE } from '../../src/lib/categories.js'
 import { isDate, parseEventInput, type EventInput } from '../../src/lib/validation.js'
-import type { Category, DeleteScope, EventItem, ISODate, UserRole } from '../../src/types/index.js'
+import type { Category, DeleteScope, EventItem, ISODate, LocalTime, UserRole } from '../../src/types/index.js'
 import { commit, limitGuestCreations, prepareCreate, prepareRemove, prepareUpdate } from './agendaActions.js'
 import { seal, unseal } from './auth.js'
 import { HttpError } from './http.js'
@@ -12,6 +13,7 @@ import type { Change, Store } from './store.js'
 type Args = Record<string, unknown>
 
 export type Action =
+  | { kind: 'category'; category: Category }
   | { kind: 'create'; input: EventInput }
   | { kind: 'update'; id: string; version: string; input: EventInput }
   | { kind: 'delete'; id: string; version: string; scope: DeleteScope; date: ISODate }
@@ -31,6 +33,57 @@ export const MAX_BATCH = 8
 const PENDING_SECONDS = 10 * 60
 const DAYS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado']
 const version = (e: EventItem) => e.updatedAt ?? e.createdAt
+
+const squash = (text: string) => normalize(text).replace(/[^a-z0-9]/g, '')
+
+/** Distancia de edición; dos letras cambiadas de lugar cuentan como un solo error. */
+function distance(a: string, b: string) {
+  const rows: number[][] = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array<number>(b.length).fill(0)])
+  for (let j = 1; j <= b.length; j++) rows[0]![j] = j
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1
+      let best = Math.min(rows[i - 1]![j]! + 1, rows[i]![j - 1]! + 1, rows[i - 1]![j - 1]! + cost)
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) best = Math.min(best, rows[i - 2]![j - 2]! + 1)
+      rows[i]![j] = best
+    }
+  }
+  return rows[a.length]![b.length]!
+}
+
+/** Categoría con el mismo nombre o un nombre casi igual (errores de tipeo). `undefined` si no hay una sola. */
+function closeMatch(value: string, known: Category[]): Category | undefined {
+  const exact = known.find((c) => c.id === value || normalize(c.name) === normalize(value))
+  if (exact) return exact
+  const key = squash(value)
+  if (!key) return undefined
+  // Se compara también con el identificador interno, por si el modelo o la persona lo repiten.
+  const scored = known
+    .map((c) => ({ c, d: Math.min(distance(key, squash(c.name)), distance(key, squash(c.id))), tolerance: Math.max(1, Math.floor(squash(c.name).length / 4)) }))
+    .filter((s) => s.d <= s.tolerance)
+    .sort((x, y) => x.d - y.d)
+  return scored[0] && scored[0].d !== scored[1]?.d ? scored[0].c : undefined
+}
+
+function resolveCategory(value: unknown, known: Category[]): Category {
+  const options = known.map((c) => c.name).join(', ')
+  if (typeof value !== 'string' || !value.trim()) throw new Invalid(`Falta la categoría. Opciones: ${options}.`)
+  const found = closeMatch(value, known)
+  if (!found) throw new Invalid(`No existe la categoría «${value.slice(0, 40)}». Opciones: ${options}.`)
+  return found
+}
+
+const freeColor = (known: Category[]) =>
+  PALETTE.find(([color]) => !known.some((c) => c.color.toLowerCase() === color))?.[0] ?? PALETTE[known.length % PALETTE.length]![0]
+
+function buildCategory(args: Args, known: Category[]): Action {
+  const name = typeof args.name === 'string' ? args.name.trim() : ''
+  const problem = nameError(name, known)
+  if (problem) throw new Invalid(problem)
+  const similar = closeMatch(name, known)
+  if (similar) throw new Invalid(`Ya existe «${similar.name}», muy parecida: ¿querés usar esa?`)
+  return { kind: 'category', category: { id: `cat-${randomUUID()}`, name, color: freeColor(known) } }
+}
 
 function find(events: EventItem[], id: unknown) {
   const event = events.find((e) => e.id === id)
@@ -56,8 +109,10 @@ function buildInput(args: Args, categories: Category[], base?: EventItem): Event
     schedule = { allDay: false, startTime: start, endTime: end, endDayOffset: (end as string) <= start ? 1 : 0 }
   }
 
-  const categoryId = args.categoryId ?? base?.categoryId
-  if (!categories.some((c) => c.id === categoryId)) throw new Invalid('Falta una categoría válida: preguntá cuál de la lista.')
+  const wanted = args.category ?? args.categoryId
+  const categoryId = wanted === undefined && base && categories.some((c) => c.id === base.categoryId)
+    ? base.categoryId
+    : resolveCategory(wanted, categories).id
   const reminder = args.reminder as Args | undefined
   const input = parseEventInput({
     title: args.title ?? base?.title,
@@ -78,20 +133,39 @@ function buildInput(args: Args, categories: Category[], base?: EventItem): Event
   return input
 }
 
-/** Consulta de disponibilidad que el modelo puede usar antes de proponer. */
+/**
+ * Disponibilidad de un horario puntual, a cualquier hora del día. Solo hay conflicto si otra
+ * actividad realmente se superpone; los huecos de 08:00 a 23:00 son apenas una sugerencia.
+ */
 export function checkAvailability(args: Args, events: EventItem[]) {
   const { date, startTime, endTime } = args
   if (!isDate(date)) throw new Invalid('Falta la fecha en formato YYYY-MM-DD.')
+  const today = now()
   const segments = getDay(events, date)
+  const suggested = freeSlots(segments).map((f) => `${toTime(f.start)}-${toTime(f.end)}`)
+  const base = { fecha: date, yaPaso: date < today.date, ...(date === today.date && { horaActual: toTime(today.minutes) }) }
   const time = /^([01]\d|2[0-3]):[0-5]\d$/
-  const timed = typeof startTime === 'string' && typeof endTime === 'string' && time.test(startTime) && (time.test(endTime) || endTime === '24:00')
+  if (typeof startTime !== 'string' || typeof endTime !== 'string' || !time.test(startTime) || !(time.test(endTime) || endTime === '24:00')) {
+    return {
+      ...base,
+      actividades: segments.map((s) => ({ titulo: s.event.title, horario: s.allDay ? 'todo el día' : `${toTime(s.start)}-${toTime(s.end)}` })),
+      huecosSugeridos: suggested,
+    }
+  }
+  const end = (endTime === '00:00' ? '24:00' : endTime) as LocalTime
+  if (end === startTime) throw new Invalid('El inicio y el fin no pueden ser iguales.')
+  const probe: EventItem = {
+    id: 'consulta', title: '', categoryId: '', startDate: date,
+    schedule: { allDay: false, startTime: startTime as LocalTime, endTime: end, endDayOffset: end < startTime ? 1 : 0 },
+    recurrence: { type: 'none' }, allowOverlap: false, createdAt: '', createdByRole: 'guest',
+  }
+  const clashes = findConflicts(probe, events, 0)
   return {
-    fecha: date,
-    yaPaso: date < now().date,
-    superpuestas: timed
-      ? segments.filter((s) => !s.allDay && s.start < toMinutes(endTime as '00:00') && toMinutes(startTime as '00:00') < s.end).map((s) => s.event.title)
-      : undefined,
-    libre: freeSlots(segments).map((f) => `${toTime(f.start)}-${toTime(f.end)}`),
+    ...base,
+    horario: `${startTime}-${endTime}`,
+    disponible: clashes.length === 0,
+    choca: clashes.map((c) => ({ titulo: c.title, fecha: c.date, horario: `${toTime(c.start)}-${toTime(c.end)}` })),
+    huecosSugeridos: suggested,
   }
 }
 
@@ -101,8 +175,8 @@ export interface Call {
   args: Args
 }
 
-export const WRITE_TOOLS = ['create_event', 'update_event', 'delete_event', 'create_events_batch', 'edit_events_batch']
-export const ADMIN_ONLY = ['update_event', 'delete_event', 'edit_events_batch']
+export const WRITE_TOOLS = ['create_event', 'update_event', 'delete_event', 'create_events_batch', 'edit_events_batch', 'create_category']
+export const ADMIN_ONLY = ['update_event', 'delete_event', 'edit_events_batch', 'create_category']
 
 const list = (value: unknown, label: string): Args[] => {
   if (!Array.isArray(value) || value.length === 0 || !value.every((v) => typeof v === 'object' && v !== null)) {
@@ -112,6 +186,7 @@ const list = (value: unknown, label: string): Args[] => {
 }
 
 function buildOne(tool: string, args: Args, events: EventItem[], categories: Category[]): Action {
+  if (tool === 'create_category') return buildCategory(args, categories)
   if (tool === 'create_event') return { kind: 'create', input: buildInput(args, categories) }
   const before = find(events, args.eventId)
   if (tool === 'update_event') return { kind: 'update', id: before.id, version: version(before), input: buildInput(args, categories, before) }
@@ -131,7 +206,7 @@ function projected(actions: Action[], events: EventItem[]) {
   const gone = new Set(actions.flatMap((a) => (a.kind === 'update' || (a.kind === 'delete' && a.scope === 'series') ? [a.id] : [])))
   const items = events.filter((e) => !gone.has(e.id))
   const own = actions.map((a, i): EventItem | null =>
-    a.kind === 'delete' ? null : { ...a.input, id: a.kind === 'update' ? a.id : `nuevo-${i}`, createdAt: '', createdByRole: 'guest' })
+    a.kind === 'delete' || a.kind === 'category' ? null : { ...a.input, id: a.kind === 'update' ? a.id : `nuevo-${i}`, createdAt: '', createdByRole: 'guest' })
   return { items: [...items, ...own.filter((e) => e !== null)], own }
 }
 
@@ -143,9 +218,16 @@ function overlaps(actions: Action[], events: EventItem[]) {
   )
 }
 
-export function buildActions(calls: Call[], events: EventItem[], categories: Category[]): Action[] {
+export function buildActions(calls: Call[], events: EventItem[], existing: Category[]): Action[] {
   let actions: Action[] = []
-  for (const { name, args } of calls) {
+  // Las categorías nuevas se arman primero: las actividades de este mismo pedido pueden usarlas.
+  const categories = [...existing]
+  for (const { args } of calls.filter((c) => c.name === 'create_category')) {
+    const action = buildCategory(args, categories)
+    if (action.kind === 'category') categories.push(action.category)
+    actions.push(action)
+  }
+  for (const { name, args } of calls.filter((c) => c.name !== 'create_category')) {
     if (name === 'create_events_batch') {
       actions.push(...list(args.events, 'events').map((a) => buildOne('create_event', a, events, categories)))
     } else if (name === 'edit_events_batch') {
@@ -156,11 +238,11 @@ export function buildActions(calls: Call[], events: EventItem[], categories: Cat
     } else actions.push(buildOne(name, args, events, categories))
   }
   if (actions.length > MAX_BATCH) throw new Invalid(`Máximo ${MAX_BATCH} cambios por confirmación: dividilo en partes.`)
-  const ids = actions.flatMap((a) => (a.kind === 'create' ? [] : [a.id]))
+  const ids = actions.flatMap((a) => (a.kind === 'create' || a.kind === 'category' ? [] : [a.id]))
   if (new Set(ids).size !== ids.length) throw new Invalid('Una misma actividad aparece más de una vez: combiná los cambios en uno solo.')
   // El choque se acepta explícitamente al confirmar el resumen, que lo muestra.
   const found = overlaps(actions, events)
-  actions = actions.map((a, i) => (a.kind === 'delete' ? a : { ...a, input: { ...a.input, allowOverlap: a.input.allowOverlap || (found[i]?.length ?? 0) > 0 } }))
+  actions = actions.map((a, i) => (a.kind === 'delete' || a.kind === 'category' ? a : { ...a, input: { ...a.input, allowOverlap: a.input.allowOverlap || (found[i]?.length ?? 0) > 0 } }))
   return actions
 }
 
@@ -195,6 +277,7 @@ function overlapNote(found: ReturnType<typeof findConflicts>) {
 }
 
 function line(action: Action, events: EventItem[], categories: Category[], found: ReturnType<typeof findConflicts>) {
+  if (action.kind === 'category') return `Crear la categoría «${action.category.name}» (con un color nuevo).`
   if (action.kind === 'create') return `Crear:\n${describe(action.input, categories)}\n${overlapNote(found)}`
   const before = find(events, action.id)
   if (action.kind === 'update') {
@@ -210,10 +293,12 @@ function line(action: Action, events: EventItem[], categories: Category[], found
 }
 
 /** El resumen lo escribe el servidor: muestra exactamente lo que se va a ejecutar. */
-export function summarize(actions: Action[], events: EventItem[], categories: Category[]) {
+export function summarize(actions: Action[], events: EventItem[], existing: Category[]) {
+  const categories = [...existing, ...actions.flatMap((a) => (a.kind === 'category' ? [a.category] : []))]
   const found = overlaps(actions, events)
   const lines = actions.map((a, i) => line(a, events, categories, found[i] ?? []))
-  const onlyCreates = actions.every((a) => a.kind === 'create')
+  const onlyCreates = actions.every((a) => a.kind === 'create' || a.kind === 'category')
+  if (actions.length === 1 && actions[0]!.kind === 'category') return `${lines[0]}\n\n¿Confirmás?`
   if (actions.length === 1) {
     const ask = onlyCreates ? '¿Querés agregar algo más o lo agendo así?' : '¿Confirmás?'
     return `${onlyCreates ? 'Resumen:\n' : ''}${lines[0]!.replace(/^Crear:\n/, '')}\n\n${ask}`
@@ -254,10 +339,18 @@ export async function execute(pending: Pending, store: Store, request: Request):
   if (actions.some((a) => a.kind !== 'create') && role !== 'admin') throw new HttpError(401, 'unauthorized')
   // Cada propuesta se ejecuta una sola vez.
   if ((await store.hit(`confirm:${nonce}`, PENDING_SECONDS)) > 1) return 'Eso ya estaba confirmado.'
-  const [events, categories] = await Promise.all([store.listEvents(), store.listCategories()])
+  const [events, existing] = await Promise.all([store.listEvents(), store.listCategories()])
+  const newCategories = actions.flatMap((a) => (a.kind === 'category' ? [a.category] : []))
+  // Se vuelve a validar: otra persona pudo crear una igual desde que se mostró el resumen.
+  const categories = [...existing]
+  for (const category of newCategories) {
+    if (nameError(category.name, categories) || categories.length >= MAX_CATEGORIES) return 'Esa categoría ya existe o no se puede crear. Pedímelo de nuevo.'
+    categories.push(category)
+  }
   const changes: Change[] = []
   let created = 0
   for (const action of actions) {
+    if (action.kind === 'category') continue
     if (action.kind === 'create') {
       if (!categories.some((c) => c.id === action.input.categoryId)) throw new HttpError(400, 'unknown_category')
       changes.push(prepareCreate(action.input, role))
@@ -274,14 +367,34 @@ export async function execute(pending: Pending, store: Store, request: Request):
     }
   }
   if (role === 'guest') await limitGuestCreations(store, request, created)
-  // Todo o nada: si algo falla, no se guarda ningún cambio.
+  // La categoría va primero porque las actividades dependen de ella.
+  for (const category of newCategories) await store.insertCategory(category)
+  // Las actividades se guardan todo o nada: si algo falla, no se guarda ningún cambio.
   await commit(store, changes)
-  if (actions.length === 1) {
-    const [only] = actions
-    if (only?.kind === 'create') return `Listo, «${only.input.title}» ya quedó agendado.`
-  }
-  const undo = actions.some((a) => a.kind !== 'create') ? ' Podés deshacerlo desde el historial.' : ''
-  return created === actions.length
-    ? `Listo, quedaron agendadas ${created} actividades.${undo}`
-    : `Listo, apliqué ${actions.length} cambios.${undo}`
+  const rest = actions.filter((a) => a.kind !== 'category')
+  const undo = rest.some((a) => a.kind !== 'create') ? ' Podés deshacerlo desde el historial.' : ''
+  const only = rest.length === 1 ? rest[0] : undefined
+  const done =
+    only?.kind === 'create' ? `«${only.input.title}» ya quedó agendado.`
+    : created === rest.length ? `quedaron agendadas ${created} actividades.${undo}`
+    : `apliqué ${rest.length} ${rest.length === 1 ? 'cambio' : 'cambios'}.${undo}`
+  if (!newCategories.length) return `Listo, ${done}`
+  const head = `Creé ${newCategories.length === 1 ? 'la categoría' : 'las categorías'} ${newCategories.map((c) => `«${c.name}»`).join(', ')}.`
+  return rest.length ? `Listo. ${head} ${done[0]!.toUpperCase()}${done.slice(1)}` : `Listo. ${head}`
+}
+
+/** Propuesta pendiente con nombres visibles, para el prompt del modelo. */
+export function pendingForPrompt(actions: Action[], categories: Category[]) {
+  return JSON.stringify(
+    actions.map((a) => {
+      if (a.kind === 'category' || a.kind === 'delete') return a
+      const { categoryId, ...input } = a.input
+      return { ...a, input: { ...input, categoria: categories.find((c) => c.id === categoryId)?.name ?? newName(actions, categoryId) } }
+    }),
+  )
+}
+
+function newName(actions: Action[], id: string) {
+  for (const a of actions) if (a.kind === 'category' && a.category.id === id) return a.category.name
+  return undefined
 }

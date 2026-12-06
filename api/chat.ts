@@ -1,6 +1,6 @@
 import type { Category, EventItem, UserRole } from '../src/types/index.js'
 import { clientKey, roleOf } from './_lib/auth.js'
-import { ADMIN_ONLY, buildActions, checkAvailability, execute, Invalid, isConfirmation, MAX_BATCH, propose, readPending, summarize, WRITE_TOOLS, type Call } from './_lib/chatActions.js'
+import { ADMIN_ONLY, buildActions, checkAvailability, execute, Invalid, isConfirmation, MAX_BATCH, pendingForPrompt, propose, readPending, summarize, WRITE_TOOLS, type Call } from './_lib/chatActions.js'
 import { adminIndex, agendaContext, systemPrompt } from './_lib/chatContext.js'
 import { asksForInternals, outOfTokens, REFUSAL, safeReply } from './_lib/chatGuard.js'
 import { toolsFor } from './_lib/chatTools.js'
@@ -102,7 +102,7 @@ export const POST = handler(async (request) => {
     role,
     agendaContext(events, categories),
     role === 'admin' ? adminIndex(events) : '',
-    pending ? JSON.stringify(pending.actions) : '',
+    pending ? pendingForPrompt(pending.actions, categories) : '',
   )
   try {
     return json(await converse(system, history, role, events, categories))

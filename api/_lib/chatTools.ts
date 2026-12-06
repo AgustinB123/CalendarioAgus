@@ -5,7 +5,7 @@ const text = (description: string) => ({ type: 'string', description })
 function eventFields(categories: Category[]) {
   return {
     title: text('Título'),
-    categoryId: { type: 'string', enum: categories.map((c) => c.id) },
+    category: text(`Nombre visible de la categoría. Existentes: ${categories.map((c) => c.name).join(', ')}. Si la persona se equivoca al escribirla, usá la más parecida.`),
     date: text('Fecha de inicio YYYY-MM-DD'),
     startTime: text('HH:mm, 24 h'),
     endTime: text('HH:mm, 24 h'),
@@ -43,16 +43,19 @@ const tool = (name: string, description: string, properties: object, required: s
 export function toolsFor(role: UserRole, categories: Category[]) {
   const fields = eventFields(categories)
   const tools = [
-    tool('check_availability', 'Choques y huecos de una fecha.', { date: fields.date, startTime: fields.startTime, endTime: fields.endTime }, ['date']),
+    tool('check_availability', 'Dice si un horario está disponible a cualquier hora del día y con qué actividad choca. Sin horario, lista el día.', { date: fields.date, startTime: fields.startTime, endTime: fields.endTime }, ['date']),
     tool('create_event', 'Prepara UNA actividad nueva. El sistema muestra el resumen y la guarda cuando la persona confirma.', fields, ['title', 'categoryId', 'date']),
   ]
   tools.splice(2, 0, tool('create_events_batch', 'Prepara VARIAS actividades nuevas de un mismo pedido. El sistema muestra un único resumen numerado.', {
-    events: { type: 'array', items: { type: 'object', properties: fields, required: ['title', 'categoryId', 'date'] } },
+    events: { type: 'array', items: { type: 'object', properties: fields, required: ['title', 'category', 'date'] } },
   }, ['events']))
   if (role === 'admin') {
     const eventId = text('id de la actividad existente')
     tools.push(
       tool('update_event', 'Prepara un cambio. Mandá solo los campos que cambian.', { eventId, ...fields }, ['eventId']),
+      tool('create_category', 'Prepara una categoría nueva (el sistema le asigna un color libre). Usala junto con create_event si la persona pide una categoría que no existe; en ese create_event poné el mismo nombre en "category".', {
+        name: text('Nombre de la categoría, hasta 30 caracteres'),
+      }, ['name']),
       tool('edit_events_batch', 'Prepara VARIOS cambios (ediciones y borrados) de un mismo pedido, con una sola confirmación.', {
         changes: {
           type: 'array',
