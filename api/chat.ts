@@ -1,6 +1,6 @@
 import type { Category, EventItem, UserRole } from '../src/types/index.js'
 import { clientKey, roleOf } from './_lib/auth.js'
-import { buildAction, checkAvailability, execute, Invalid, isConfirmation, propose, readPending, summarize } from './_lib/chatActions.js'
+import { ADMIN_ONLY, buildActions, checkAvailability, execute, Invalid, isConfirmation, MAX_BATCH, propose, readPending, summarize, WRITE_TOOLS, type Call } from './_lib/chatActions.js'
 import { adminIndex, agendaContext, systemPrompt } from './_lib/chatContext.js'
 import { asksForInternals, outOfTokens, REFUSAL, safeReply } from './_lib/chatGuard.js'
 import { toolsFor } from './_lib/chatTools.js'
@@ -42,7 +42,7 @@ function parseMessages(value: unknown): ChatMessage[] {
   const messages = value.slice(-20).map((m: unknown) => {
     const { role, content } = (m ?? {}) as Record<string, unknown>
     if ((role !== 'user' && role !== 'assistant') || typeof content !== 'string' || !content.trim()) throw new HttpError(400, 'invalid')
-    return { role, content: content.slice(0, role === 'user' ? 300 : 1200) } as ChatMessage
+    return { role, content: content.slice(0, role === 'user' ? 300 : 2500) } as ChatMessage
   })
   if (messages.at(-1)!.role !== 'user') throw new HttpError(400, 'invalid')
   return messages
@@ -86,29 +86,40 @@ async function converse(apiKey: string, system: string, history: ChatMessage[], 
   const tools = toolsFor(role, categories)
   for (let round = 0; round < MAX_ROUNDS; round++) {
     const answer = await askGroq(apiKey, messages, tools)
-    const call = answer.tool_calls?.[0]
-    if (!call) {
-      const reply = answer.content?.replaceAll('**', '').trim().slice(0, 1500)
+    const calls = (answer.tool_calls ?? []).slice(0, MAX_BATCH)
+    if (!calls.length) {
+      const reply = answer.content?.replaceAll('**', '').trim().slice(0, 3000)
       if (!reply) break
       return { reply: safeReply(reply) }
     }
-    const { name } = call.function
-    if (role !== 'admin' && (name === 'update_event' || name === 'delete_event')) return { reply: GUEST_BLOCK }
-    let result: unknown
-    try {
-      const args = JSON.parse(call.function.arguments || '{}') as Record<string, unknown>
-      if (name === 'check_availability') result = checkAvailability(args, events)
-      else if (['create_event', 'update_event', 'delete_event'].includes(name)) {
-        const action = buildAction(name, args, events, categories)
-        return { reply: summarize(action, events, categories), pending: propose(action, role) }
-      } else result = { error: 'Herramienta desconocida.' }
-    } catch (error) {
-      if (!(error instanceof Invalid || error instanceof SyntaxError)) throw error
-      result = { error: error.message }
+    if (role !== 'admin' && calls.some((c) => ADMIN_ONLY.includes(c.function.name))) return { reply: GUEST_BLOCK }
+
+    const results = new Map<string, unknown>()
+    const writes: Call[] = []
+    for (const call of calls) {
+      const { name } = call.function
+      try {
+        const args = JSON.parse(call.function.arguments || '{}') as Record<string, unknown>
+        if (name === 'check_availability') results.set(call.id, checkAvailability(args, events))
+        else if (WRITE_TOOLS.includes(name)) writes.push({ name, args })
+        else results.set(call.id, { error: 'Herramienta desconocida.' })
+      } catch (error) {
+        if (!(error instanceof Invalid || error instanceof SyntaxError)) throw error
+        results.set(call.id, { error: error.message })
+      }
+    }
+    if (writes.length) {
+      try {
+        const actions = buildActions(writes, events, categories)
+        return { reply: summarize(actions, events, categories), pending: propose(actions, role) }
+      } catch (error) {
+        if (!(error instanceof Invalid)) throw error
+        for (const call of calls) if (WRITE_TOOLS.includes(call.function.name)) results.set(call.id, { error: error.message })
+      }
     }
     messages.push(
-      { role: 'assistant', content: answer.content ?? '', tool_calls: [call] },
-      { role: 'tool', tool_call_id: call.id, content: JSON.stringify(result) },
+      { role: 'assistant', content: answer.content ?? '', tool_calls: calls },
+      ...calls.map((call) => ({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(results.get(call.id) ?? { error: 'Sin resultado.' }) })),
     )
   }
   return { reply: 'No pude armarlo. ¿Me repetís los datos?' }
@@ -140,7 +151,7 @@ export const POST = handler(async (request) => {
     role,
     agendaContext(events, categories),
     role === 'admin' ? adminIndex(events) : '',
-    pending ? JSON.stringify(pending.action) : '',
+    pending ? JSON.stringify(pending.actions) : '',
   )
   try {
     return json(await converse(apiKey, system, history, role, events, categories))

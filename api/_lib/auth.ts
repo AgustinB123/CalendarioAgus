@@ -26,7 +26,7 @@ export function seal(value: unknown) {
 }
 
 export function unseal(token: unknown): unknown {
-  if (typeof token !== 'string' || token.length > 12_000) return null
+  if (typeof token !== 'string' || token.length > 20_000) return null
   const [body = '', signature = ''] = token.split('.')
   if (!same(signature, sign(`seal:${body}`, secrets().key))) return null
   return JSON.parse(Buffer.from(body, 'base64url').toString()) as unknown

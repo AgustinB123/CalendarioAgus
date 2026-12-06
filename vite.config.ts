@@ -5,7 +5,7 @@ import { devApi } from './server/devApi.ts'
 
 export default defineConfig(({ mode }) => {
   // Se lee solo en el servidor: sin prefijo VITE_, no entra en el bundle.
-  Object.assign(process.env, loadEnv(mode, process.cwd(), ['ADMIN_', 'AUTH_', 'SUPABASE_', 'GROQ_', 'TELEGRAM_', 'CALLMEBOT_', 'VAPID_']))
+  Object.assign(process.env, loadEnv(mode, process.cwd(), ['ADMIN_', 'AUTH_', 'SUPABASE_', 'GROQ_', 'TELEGRAM_', 'CALLMEBOT_', 'VAPID_', 'CRON_']))
   // WhatsApp exige una URL absoluta en `og:image`. Vercel informa el dominio solo.
   const vercelHost = process.env.VERCEL_PROJECT_PRODUCTION_URL
   const siteUrl = process.env.SITE_URL ?? (vercelHost ? `https://${vercelHost}` : '')

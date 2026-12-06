@@ -26,6 +26,16 @@ export function supabaseStore(url: string, key: string): Store {
     async deleteSubscription(endpoint) {
       check(await db.from('push_subscriptions').delete().eq('endpoint', endpoint))
     },
+    async claimReminder(eventId, occurrence) {
+      const rows = check(await db.from('sent_reminders').upsert({ event_id: eventId, occurrence_start: occurrence }, { onConflict: 'event_id,occurrence_start', ignoreDuplicates: true }).select())
+      return (rows as unknown[]).length > 0
+    },
+    async releaseReminder(eventId, occurrence) {
+      check(await db.from('sent_reminders').delete().eq('event_id', eventId).eq('occurrence_start', occurrence))
+    },
+    async pruneReminders() {
+      check(await db.from('sent_reminders').delete().lt('sent_at', new Date(Date.now() - 30 * 864e5).toISOString()))
+    },
     async listCategories() {
       const rows = check(await db.from('categories').select('id,name,color_hex').order('created_at').order('id'))
       return (rows as CategoryRow[]).map(toCategory)

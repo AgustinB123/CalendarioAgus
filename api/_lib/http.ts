@@ -36,7 +36,7 @@ function assertSameOrigin(request: Request) {
 export async function readJson(request: Request): Promise<Record<string, unknown>> {
   if (!request.headers.get('content-type')?.startsWith('application/json')) throw new HttpError(415, 'bad_type')
   const raw = await request.text()
-  if (raw.length > 32_000) throw new HttpError(413, 'too_large')
+  if (raw.length > 48_000) throw new HttpError(413, 'too_large')
   try {
     const body: unknown = JSON.parse(raw)
     if (typeof body === 'object' && body !== null && !Array.isArray(body)) return body as Record<string, unknown>

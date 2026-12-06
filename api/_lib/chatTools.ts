@@ -44,12 +44,25 @@ export function toolsFor(role: UserRole, categories: Category[]) {
   const fields = eventFields(categories)
   const tools = [
     tool('check_availability', 'Choques y huecos de una fecha.', { date: fields.date, startTime: fields.startTime, endTime: fields.endTime }, ['date']),
-    tool('create_event', 'Prepara una actividad nueva. El sistema muestra el resumen y la guarda cuando la persona confirma.', fields, ['title', 'categoryId', 'date']),
+    tool('create_event', 'Prepara UNA actividad nueva. El sistema muestra el resumen y la guarda cuando la persona confirma.', fields, ['title', 'categoryId', 'date']),
   ]
+  tools.splice(2, 0, tool('create_events_batch', 'Prepara VARIAS actividades nuevas de un mismo pedido. El sistema muestra un único resumen numerado.', {
+    events: { type: 'array', items: { type: 'object', properties: fields, required: ['title', 'categoryId', 'date'] } },
+  }, ['events']))
   if (role === 'admin') {
     const eventId = text('id de la actividad existente')
     tools.push(
       tool('update_event', 'Prepara un cambio. Mandá solo los campos que cambian.', { eventId, ...fields }, ['eventId']),
+      tool('edit_events_batch', 'Prepara VARIOS cambios (ediciones y borrados) de un mismo pedido, con una sola confirmación.', {
+        changes: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: { action: { type: 'string', enum: ['update', 'delete'] }, eventId, scope: { type: 'string', enum: ['day', 'week', 'series'] }, ...fields },
+            required: ['action', 'eventId'],
+          },
+        },
+      }, ['changes']),
       tool('delete_event', 'Prepara un borrado.', {
         eventId,
         scope: { type: 'string', enum: ['day', 'week', 'series'], description: 'Solo para actividades que se repiten' },

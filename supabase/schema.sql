@@ -54,6 +54,15 @@ create table if not exists public.push_subscriptions (
   created_at timestamptz not null default now()
 );
 
+-- Avisos ya enviados: evita repetir un recordatorio. Sin clave foránea, como el historial.
+create table if not exists public.sent_reminders (
+  event_id         text not null,
+  occurrence_start text not null,            -- 'YYYY-MM-DDTHH:mm', hora de Argentina
+  sent_at          timestamptz not null default now(),
+  primary key (event_id, occurrence_start)
+);
+create index if not exists sent_reminders_sent_at_idx on public.sent_reminders (sent_at);
+
 -- Intentos de PIN y altas de invitados, para limitar abusos. La clave no guarda la IP en claro.
 create table if not exists public.rate_limits (
   key        text not null,
@@ -74,11 +83,12 @@ alter table public.events             enable row level security;
 alter table public.event_logs         enable row level security;
 alter table public.push_subscriptions enable row level security;
 alter table public.rate_limits        enable row level security;
+alter table public.sent_reminders     enable row level security;
 
-revoke all on public.categories, public.events, public.event_logs, public.push_subscriptions, public.rate_limits
+revoke all on public.categories, public.events, public.event_logs, public.push_subscriptions, public.rate_limits, public.sent_reminders
   from anon, authenticated;
 grant select on public.categories, public.events to anon, authenticated;
-grant all on public.categories, public.events, public.event_logs, public.push_subscriptions, public.rate_limits
+grant all on public.categories, public.events, public.event_logs, public.push_subscriptions, public.rate_limits, public.sent_reminders
   to service_role;
 
 drop policy if exists "lectura publica" on public.categories;

@@ -16,7 +16,7 @@ Diseñada para abrirse y verse excelente tanto en **escritorio** (calendario pri
 - Borrado de series por día, por semana o completo, con historial y **Deshacer** (modo admin).
 - Categorías propias con nombre y color; el modo admin puede eliminarlas. Se guardan en el navegador (cada dispositivo tiene las suyas).
 - **AgusBot**, asistente con IA (Groq): consulta disponibilidad y agenda conversando; en Modo Admin también edita y elimina. Siempre pide confirmación antes de guardar.
-- Recordatorios por actividad (Push/PWA, Telegram, WhatsApp). Los envíos de **prueba** son reales; **los recordatorios todavía no se envían solos**.
+- Recordatorios por actividad (Push/PWA, Telegram, WhatsApp). Los avisos se envían solos antes de cada actividad (ver más abajo).
 
 Con Supabase configurado, actividades, categorías e historial se comparten entre dispositivos. Sin configurar, `npm run dev` usa datos ficticios en memoria.
 
@@ -78,6 +78,7 @@ cp .env.example .env.local
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | Avisos por Telegram |
 | `CALLMEBOT_PHONE`, `CALLMEBOT_API_KEY` | Avisos por WhatsApp |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | Notificaciones Push (`npx web-push generate-vapid-keys`) |
+| `CRON_SECRET` | Recordatorios automáticos (16+ caracteres: `openssl rand -hex 24`) |
 
 Cada función se activa con sus variables; las demás pueden faltar. Git ignora `.env.local`. Nunca se usan con el prefijo `VITE_`.
 
@@ -97,6 +98,15 @@ La agenda arranca vacía, con las cuatro categorías base. **La lectura es públ
 3. Desplegá y probá en modo invitado y admin, desde la compu y el celular.
 
 AgusBot envía a Groq los títulos, horarios y lugares de la agenda para poder responder.
+
+## Recordatorios automáticos
+
+`GET /api/cron/reminders` revisa las actividades con aviso y manda los que vencen en los últimos 10 minutos por los canales elegidos en cada una (Telegram, WhatsApp, Push) que estén configurados. Cada aviso se envía una sola vez: queda registrado en la tabla `sent_reminders` (ejecutá de nuevo `supabase/schema.sql` para crearla).
+
+- **Seguridad:** exige `CRON_SECRET`. Enviá `Authorization: Bearer <secreto>`; también acepta `?secret=`, pero así queda en los registros del servidor. Sin el secreto configurado, el endpoint no funciona.
+- **Quién avisa:** solo las actividades creadas o editadas por Admin, para que un invitado no pueda mandarte mensajes. Las de todo el día no avisan.
+- **Frecuencia:** tiene que llamarse cada 5 minutos. El cron de Vercel en el plan gratuito solo corre una vez por día, así que usá un servicio externo gratuito (por ejemplo cron-job.org, con el header `Authorization`) o el plan Pro de Vercel.
+- Probarlo a mano: `curl -H "Authorization: Bearer $CRON_SECRET" https://TU-DOMINIO/api/cron/reminders` devuelve cuántos avisos vencían, se enviaron, fallaron u omitieron.
 
 ## Stack y arquitectura
 

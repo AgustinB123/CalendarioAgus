@@ -19,6 +19,11 @@ export interface Store {
   saveSubscription(subscription: PushSubscriptionData): Promise<void>
   listSubscriptions(): Promise<PushSubscriptionData[]>
   deleteSubscription(endpoint: string): Promise<void>
+  /** `true` si este aviso no se había enviado y queda reservado; `false` si ya existía. */
+  claimReminder(eventId: string, occurrence: string): Promise<boolean>
+  releaseReminder(eventId: string, occurrence: string): Promise<void>
+  /** Borra los registros de más de 30 días. */
+  pruneReminders(): Promise<void>
   /** `true` si los datos viven en memoria (solo desarrollo). */
   demo: boolean
   listCategories(): Promise<Category[]>

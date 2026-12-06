@@ -9,6 +9,7 @@ interface Memory {
   logs: HistoryLog[]
   hits: Map<string, number[]>
   subscriptions: PushSubscriptionData[]
+  reminders: Set<string>
 }
 
 // En `globalThis` para que sobreviva a las recargas de módulos del servidor de desarrollo.
@@ -16,7 +17,7 @@ const holder = globalThis as { agendaMemory?: Memory }
 
 /** Datos de prueba que se pierden al reiniciar. Solo desarrollo. */
 export function memoryStore(): Store {
-  const db: Memory = (holder.agendaMemory ??= { categories: [...mockCategories], events: [...mockEvents], logs: [], hits: new Map(), subscriptions: [] })
+  const db: Memory = (holder.agendaMemory ??= { categories: [...mockCategories], events: [...mockEvents], logs: [], hits: new Map(), subscriptions: [], reminders: new Set() })
   return {
     demo: true,
     saveSubscription: async (subscription) => {
@@ -26,6 +27,14 @@ export function memoryStore(): Store {
     deleteSubscription: async (endpoint) => {
       db.subscriptions = db.subscriptions.filter((s) => s.endpoint !== endpoint)
     },
+    claimReminder: async (eventId, occurrence) => {
+      const key = `${eventId}|${occurrence}`
+      if (db.reminders.has(key)) return false
+      db.reminders.add(key)
+      return true
+    },
+    releaseReminder: async (eventId, occurrence) => void db.reminders.delete(`${eventId}|${occurrence}`),
+    pruneReminders: async () => {},
     listCategories: async () => db.categories,
     insertCategory: async (category) => void db.categories.push(category),
     listEvents: async () => db.events,

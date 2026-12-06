@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto'
-import { diffDays, longDate, now, toMinutes, toTime } from '../../src/lib/dates.js'
+import { diffDays, longDate, now, toMinutes, toTime, weekdayOf } from '../../src/lib/dates.js'
 import { datesInScope } from '../../src/lib/history.js'
 import { findConflicts, freeSlots, getDay } from '../../src/lib/scheduleEngine.js'
 import { isDate, parseEventInput, type EventInput } from '../../src/lib/validation.js'
 import type { Category, DeleteScope, EventItem, ISODate, UserRole } from '../../src/types/index.js'
-import { createEvent, removeEvent, updateEvent } from './agendaActions.js'
+import { commit, limitGuestCreations, prepareCreate, prepareRemove, prepareUpdate } from './agendaActions.js'
 import { seal, unseal } from './auth.js'
 import { HttpError } from './http.js'
-import type { Store } from './store.js'
+import type { Change, Store } from './store.js'
 
 type Args = Record<string, unknown>
 
@@ -17,7 +17,7 @@ export type Action =
   | { kind: 'delete'; id: string; version: string; scope: DeleteScope; date: ISODate }
 
 interface Pending {
-  action: Action
+  actions: Action[]
   role: UserRole
   nonce: string
   expires: number
@@ -26,6 +26,8 @@ interface Pending {
 /** Error de datos que el modelo puede corregir o preguntar. */
 export class Invalid extends Error {}
 
+/** Tope de cambios por confirmación. */
+export const MAX_BATCH = 8
 const PENDING_SECONDS = 10 * 60
 const DAYS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado']
 const version = (e: EventItem) => e.updatedAt ?? e.createdAt
@@ -68,23 +70,12 @@ function buildInput(args: Args, categories: Category[], base?: EventItem): Event
     description: args.notes ?? base?.description,
     reminder: reminder ? { enabled: true, ...reminder } : base?.reminder,
   })
+  const rule = input?.recurrence
+  if (input && rule?.type === 'weekly' && (args.date !== undefined || args.recurrence) && !rule.weekdays.includes(weekdayOf(input.startDate))) {
+    throw new Invalid(`Con repetición semanal, "date" debe ser la primera ocurrencia real y caer en uno de los weekdays (${input.startDate} no cae).`)
+  }
   if (!input) throw new Invalid('Datos incompletos o inválidos: revisá título (máx. 80), horas HH:mm, repetición y recordatorio.')
   return input
-}
-
-/** Choques desde hoy en adelante, excluyendo la propia actividad. */
-function conflicts(input: EventInput, events: EventItem[], id = 'draft') {
-  const probe: EventItem = { ...input, id, createdAt: '', createdByRole: 'guest' }
-  const today = now().date
-  const horizon = Math.max(0, diffDays(input.startDate, today)) + 90
-  return findConflicts(probe, events, horizon).filter((c) => c.date >= today)
-}
-
-function overlapNote(input: EventInput, events: EventItem[], id?: string) {
-  const list = conflicts(input, events, id)
-  if (!list.length) return 'Sin superposiciones.'
-  const shown = list.slice(0, 3).map((c) => `${c.title} (${longDate(c.date)}, ${toTime(c.start)}-${toTime(c.end)})`)
-  return `⚠ Se superpone con: ${shown.join('; ')}${list.length > 3 ? ` y ${list.length - 3} más` : ''}.`
 }
 
 /** Consulta de disponibilidad que el modelo puede usar antes de proponer. */
@@ -104,17 +95,26 @@ export function checkAvailability(args: Args, events: EventItem[]) {
   }
 }
 
-export function buildAction(tool: string, args: Args, events: EventItem[], categories: Category[]): Action {
-  if (tool === 'create_event') {
-    const input = buildInput(args, categories)
-    return { kind: 'create', input: { ...input, allowOverlap: conflicts(input, events).length > 0 } }
+/** Un pedido de cambio tal como lo envía el modelo. */
+export interface Call {
+  name: string
+  args: Args
+}
+
+export const WRITE_TOOLS = ['create_event', 'update_event', 'delete_event', 'create_events_batch', 'edit_events_batch']
+export const ADMIN_ONLY = ['update_event', 'delete_event', 'edit_events_batch']
+
+const list = (value: unknown, label: string): Args[] => {
+  if (!Array.isArray(value) || value.length === 0 || !value.every((v) => typeof v === 'object' && v !== null)) {
+    throw new Invalid(`"${label}" debe ser una lista con al menos un elemento.`)
   }
+  return value as Args[]
+}
+
+function buildOne(tool: string, args: Args, events: EventItem[], categories: Category[]): Action {
+  if (tool === 'create_event') return { kind: 'create', input: buildInput(args, categories) }
   const before = find(events, args.eventId)
-  if (tool === 'update_event') {
-    const input = buildInput(args, categories, before)
-    const overlaps = conflicts(input, events, before.id).length > 0
-    return { kind: 'update', id: before.id, version: version(before), input: { ...input, allowOverlap: input.allowOverlap || overlaps } }
-  }
+  if (tool === 'update_event') return { kind: 'update', id: before.id, version: version(before), input: buildInput(args, categories, before) }
   const recurring = before.recurrence.type !== 'none'
   const scope = recurring ? args.scope : 'series'
   if (scope !== 'day' && scope !== 'week' && scope !== 'series') {
@@ -126,11 +126,49 @@ export function buildAction(tool: string, args: Args, events: EventItem[], categ
   return { kind: 'delete', id: before.id, version: version(before), scope, date }
 }
 
+/** Estado de la agenda si se aplicara todo el lote, para detectar choques también entre sus partes. */
+function projected(actions: Action[], events: EventItem[]) {
+  const gone = new Set(actions.flatMap((a) => (a.kind === 'update' || (a.kind === 'delete' && a.scope === 'series') ? [a.id] : [])))
+  const items = events.filter((e) => !gone.has(e.id))
+  const own = actions.map((a, i): EventItem | null =>
+    a.kind === 'delete' ? null : { ...a.input, id: a.kind === 'update' ? a.id : `nuevo-${i}`, createdAt: '', createdByRole: 'guest' })
+  return { items: [...items, ...own.filter((e) => e !== null)], own }
+}
+
+function overlaps(actions: Action[], events: EventItem[]) {
+  const { items, own } = projected(actions, events)
+  const today = now().date
+  return own.map((item) =>
+    item ? findConflicts(item, items, Math.max(0, diffDays(item.startDate, today)) + 90).filter((c) => c.date >= today) : [],
+  )
+}
+
+export function buildActions(calls: Call[], events: EventItem[], categories: Category[]): Action[] {
+  let actions: Action[] = []
+  for (const { name, args } of calls) {
+    if (name === 'create_events_batch') {
+      actions.push(...list(args.events, 'events').map((a) => buildOne('create_event', a, events, categories)))
+    } else if (name === 'edit_events_batch') {
+      actions.push(...list(args.changes, 'changes').map((c) => {
+        if (c.action !== 'update' && c.action !== 'delete') throw new Invalid('Cada cambio necesita action "update" o "delete".')
+        return buildOne(`${c.action}_event`, c, events, categories)
+      }))
+    } else actions.push(buildOne(name, args, events, categories))
+  }
+  if (actions.length > MAX_BATCH) throw new Invalid(`Máximo ${MAX_BATCH} cambios por confirmación: dividilo en partes.`)
+  const ids = actions.flatMap((a) => (a.kind === 'create' ? [] : [a.id]))
+  if (new Set(ids).size !== ids.length) throw new Invalid('Una misma actividad aparece más de una vez: combiná los cambios en uno solo.')
+  // El choque se acepta explícitamente al confirmar el resumen, que lo muestra.
+  const found = overlaps(actions, events)
+  actions = actions.map((a, i) => (a.kind === 'delete' ? a : { ...a, input: { ...a.input, allowOverlap: a.input.allowOverlap || (found[i]?.length ?? 0) > 0 } }))
+  return actions
+}
+
 function describe(input: EventInput, categories: Category[]) {
   const { schedule, recurrence: r, reminder } = input
   const when = schedule.allDay
     ? 'todo el día'
-    : `${schedule.startTime} a ${schedule.endTime}${schedule.endDayOffset ? ' (termina otro día)' : ''}`
+    : `${schedule.startTime} a ${schedule.endTime === '24:00' ? '00:00' : schedule.endTime}${schedule.endDayOffset ? ' (termina otro día)' : ''}`
   const until = 'until' in r && r.until ? ` hasta el ${longDate(r.until)}` : ''
   const repeat =
     r.type === 'daily' ? `cada ${r.interval === 1 ? 'día' : `${r.interval} días`}${until}`
@@ -148,26 +186,44 @@ function describe(input: EventInput, categories: Category[]) {
   ].filter(Boolean).join('\n')
 }
 
-/** El resumen lo escribe el servidor: muestra exactamente lo que se va a ejecutar. */
-export function summarize(action: Action, events: EventItem[], categories: Category[]) {
-  if (action.kind === 'create') {
-    return `Resumen:\n${describe(action.input, categories)}\n${overlapNote(action.input, events)}\n\n¿Querés agregar algo más o lo agendo así?`
-  }
+function overlapNote(found: ReturnType<typeof findConflicts>) {
+  if (!found.length) return 'Sin superposiciones.'
+  // Una mención por actividad, con su primera fecha.
+  const first = [...new Map(found.map((c) => [c.title, c] as const).reverse()).values()].sort((a, b) => a.date.localeCompare(b.date))
+  const shown = first.slice(0, 3).map((c) => `${c.title} (${longDate(c.date)}, ${toTime(c.start)}-${toTime(c.end)})`)
+  return `⚠ Se superpone con: ${shown.join('; ')}${first.length > 3 ? ' y más' : ''}${found.length > first.length ? ' (se repite en otras fechas)' : ''}.`
+}
+
+function line(action: Action, events: EventItem[], categories: Category[], found: ReturnType<typeof findConflicts>) {
+  if (action.kind === 'create') return `Crear:\n${describe(action.input, categories)}\n${overlapNote(found)}`
   const before = find(events, action.id)
   if (action.kind === 'update') {
     const series = before.recurrence.type !== 'none' ? ' (cambia toda la serie)' : ''
-    return `Voy a modificar «${before.title}»${series}. Quedaría:\n${describe(action.input, categories)}\n${overlapNote(action.input, events, before.id)}\n\n¿Confirmás el cambio?`
+    return `Modificar «${before.title}»${series}. Quedaría:\n${describe(action.input, categories)}\n${overlapNote(found)}`
   }
   const what =
     before.recurrence.type === 'none' ? `«${before.title}» del ${longDate(before.startDate)}`
     : action.scope === 'series' ? `TODA la serie «${before.title}»`
     : action.scope === 'week' ? `«${before.title}» en la semana del ${longDate(action.date)}`
     : `«${before.title}» solo el ${longDate(action.date)}`
-  return `Voy a eliminar ${what}. ¿Confirmás?`
+  return `Eliminar ${what}.`
 }
 
-export const propose = (action: Action, role: UserRole) =>
-  seal({ action, role, nonce: randomUUID(), expires: Date.now() + PENDING_SECONDS * 1000 } satisfies Pending)
+/** El resumen lo escribe el servidor: muestra exactamente lo que se va a ejecutar. */
+export function summarize(actions: Action[], events: EventItem[], categories: Category[]) {
+  const found = overlaps(actions, events)
+  const lines = actions.map((a, i) => line(a, events, categories, found[i] ?? []))
+  const onlyCreates = actions.every((a) => a.kind === 'create')
+  if (actions.length === 1) {
+    const ask = onlyCreates ? '¿Querés agregar algo más o lo agendo así?' : '¿Confirmás?'
+    return `${onlyCreates ? 'Resumen:\n' : ''}${lines[0]!.replace(/^Crear:\n/, '')}\n\n${ask}`
+  }
+  const ask = onlyCreates ? '¿Querés ajustar algo o agendo todo esto?' : '¿Querés ajustar algo o confirmás todos los cambios?'
+  return `Resumen de ${actions.length} cambios:\n\n${lines.map((l, i) => `${i + 1}) ${l}`).join('\n\n')}\n\n${ask}`
+}
+
+export const propose = (actions: Action[], role: UserRole) =>
+  seal({ actions, role, nonce: randomUUID(), expires: Date.now() + PENDING_SECONDS * 1000 } satisfies Pending)
 
 /** `null` si no hay propuesta vigente para este rol. */
 export function readPending(token: unknown, role: UserRole): Pending | null {
@@ -194,23 +250,38 @@ export function isConfirmation(message: string) {
 }
 
 export async function execute(pending: Pending, store: Store, request: Request): Promise<string> {
-  const { action, role, nonce } = pending
-  if (action.kind !== 'create' && role !== 'admin') throw new HttpError(401, 'unauthorized')
+  const { actions, role, nonce } = pending
+  if (actions.some((a) => a.kind !== 'create') && role !== 'admin') throw new HttpError(401, 'unauthorized')
   // Cada propuesta se ejecuta una sola vez.
   if ((await store.hit(`confirm:${nonce}`, PENDING_SECONDS)) > 1) return 'Eso ya estaba confirmado.'
-  if (action.kind !== 'delete' && !(await store.listCategories()).some((c) => c.id === action.input.categoryId)) {
-    throw new HttpError(400, 'unknown_category')
+  const [events, categories] = await Promise.all([store.listEvents(), store.listCategories()])
+  const changes: Change[] = []
+  let created = 0
+  for (const action of actions) {
+    if (action.kind === 'create') {
+      if (!categories.some((c) => c.id === action.input.categoryId)) throw new HttpError(400, 'unknown_category')
+      changes.push(prepareCreate(action.input, role))
+      created++
+      continue
+    }
+    const before = events.find((e) => e.id === action.id)
+    if (!before || version(before) !== action.version) return 'Algo cambió mientras tanto y no apliqué nada. Pedímelo de nuevo.'
+    if (action.kind === 'delete') changes.push(prepareRemove(before, action.scope, action.date))
+    else {
+      if (!categories.some((c) => c.id === action.input.categoryId)) throw new HttpError(400, 'unknown_category')
+      const change = prepareUpdate(before, action.input)
+      if (change) changes.push(change)
+    }
   }
-  if (action.kind === 'create') {
-    const event = await createEvent(store, request, action.input, role)
-    return `Listo, «${event.title}» ya quedó agendado.`
+  if (role === 'guest') await limitGuestCreations(store, request, created)
+  // Todo o nada: si algo falla, no se guarda ningún cambio.
+  await commit(store, changes)
+  if (actions.length === 1) {
+    const [only] = actions
+    if (only?.kind === 'create') return `Listo, «${only.input.title}» ya quedó agendado.`
   }
-  const before = (await store.listEvents()).find((e) => e.id === action.id)
-  if (!before || version(before) !== action.version) return 'La actividad cambió mientras tanto. Pedímelo de nuevo.'
-  if (action.kind === 'update') {
-    await updateEvent(store, before, action.input)
-    return `Listo, actualicé «${action.input.title}». Podés deshacerlo desde el historial.`
-  }
-  await removeEvent(store, before, action.scope, action.date)
-  return `Listo, eliminé «${before.title}». Podés deshacerlo desde el historial.`
+  const undo = actions.some((a) => a.kind !== 'create') ? ' Podés deshacerlo desde el historial.' : ''
+  return created === actions.length
+    ? `Listo, quedaron agendadas ${created} actividades.${undo}`
+    : `Listo, apliqué ${actions.length} cambios.${undo}`
 }
