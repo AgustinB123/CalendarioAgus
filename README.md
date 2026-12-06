@@ -12,8 +12,8 @@ Agenda virtual personal online con asistente de IA (**Groq**), soporte de recurr
 ### Primera vez
 
 ```bash
-git clone https://github.com/AgustinB123/mi-Calendario.git
-cd mi-Calendario
+git clone https://github.com/AgustinB123/CalendarioAgus.git
+cd CalendarioAgus
 nvm install   # opcional, si usás nvm
 nvm use       # opcional, si usás nvm
 npm install
