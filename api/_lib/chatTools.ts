@@ -44,7 +44,7 @@ export function toolsFor(role: UserRole, categories: Category[]) {
   const fields = eventFields(categories)
   const tools = [
     tool('check_availability', 'Dice si un horario está disponible a cualquier hora del día y con qué actividad choca. Sin horario, lista el día.', { date: fields.date, startTime: fields.startTime, endTime: fields.endTime }, ['date']),
-    tool('create_event', 'Prepara UNA actividad nueva. El sistema muestra el resumen y la guarda cuando la persona confirma.', fields, ['title', 'categoryId', 'date']),
+    tool('create_event', 'Prepara UNA actividad nueva. El sistema muestra el resumen y la guarda cuando la persona confirma.', fields, ['title', 'category', 'date']),
   ]
   tools.splice(2, 0, tool('create_events_batch', 'Prepara VARIAS actividades nuevas de un mismo pedido. El sistema muestra un único resumen numerado.', {
     events: { type: 'array', items: { type: 'object', properties: fields, required: ['title', 'category', 'date'] } },

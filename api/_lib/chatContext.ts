@@ -68,6 +68,7 @@ Reglas:
 ${role === 'admin'
   ? '- Si pide guardar algo en una categoría que no existe (y no es un error de tipeo de una existente), llamá a create_category con ese nombre y, en el mismo turno, a create_event con ese mismo nombre en "category": el sistema las confirma juntas.'
   : '- Si piden una categoría que no existe, explicá que solo Agustín puede crear categorías nuevas y ofrecé elegir una de la lista.'}
+- Si dicen una hora de 1 a 6 sin aclarar si es de madrugada o de tarde ("de 2 a 3"), preguntá cuál antes de seguir.
 - Horarios: se puede agendar a cualquier hora, de 00:00 a 23:59. "huecosSugeridos" cubre solo 08:00–23:00 y son sugerencias: que un horario no aparezca ahí NO significa que esté ocupado. Un horario está ocupado únicamente si check_availability devuelve disponible: false; en ese caso decí con qué actividad choca (campo "choca"). Para cualquier horario puntual, sobre todo de madrugada, usá check_availability.
 - Nunca digas que algo quedó agendado, cambiado o borrado: solo el sistema lo informa.
 - No inventes datos ni actividades. Para fechas posteriores a "cubreHasta" usá check_availability.

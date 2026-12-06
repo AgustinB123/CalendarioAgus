@@ -74,8 +74,8 @@ cp .env.example .env.local
 | `ADMIN_PIN` | PIN de 4 dígitos del modo admin |
 | `AUTH_SECRET` | Firma de sesiones, 32 caracteres o más (`openssl rand -hex 32`) |
 
-| `GROQ_API_KEY` | AgusBot |
-| `GEMINI_API_KEY` | Opcional: respaldo de AgusBot si Groq falla o llega al límite |
+| `GEMINI_API_KEY` | AgusBot (proveedor principal). `GEMINI_MODEL` es opcional |
+| `GROQ_API_KEY` | AgusBot (respaldo si Gemini falla o llega al límite). `GROQ_MODEL` es opcional |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | Avisos por Telegram |
 | `CALLMEBOT_PHONE`, `CALLMEBOT_API_KEY` | Avisos por WhatsApp |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | Notificaciones Push (`npx web-push generate-vapid-keys`) |
@@ -98,7 +98,7 @@ La agenda arranca vacía, con las cuatro categorías base. **La lectura es públ
 2. En **Settings → Environment Variables**, cargá las variables de la tabla. Usá un PIN y un `AUTH_SECRET` distintos de los locales.
 3. Desplegá y probá en modo invitado y admin, desde la compu y el celular.
 
-AgusBot envía a Groq (y a Google Gemini, si configurás el respaldo) los títulos, horarios y lugares de la agenda para poder responder. Revisá las condiciones de uso de datos de cada plan.
+AgusBot envía a Google Gemini (y a Groq, si Gemini falla) los títulos, horarios y lugares de la agenda para poder responder. Revisá las condiciones de uso de datos de cada plan.
 
 ## Recordatorios automáticos
 
