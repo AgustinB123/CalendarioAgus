@@ -48,10 +48,11 @@ export const GET = handler(async (request) => {
   let skipped = 0
 
   for (const item of due.slice(0, MAX_PER_RUN)) {
-    const channels = item.event.reminder!.channels.filter((c) => configured[c]())
+    const channels = item.channels.filter((c) => configured[c]())
     if (!channels.length) { skipped++; continue }
-    // Se reserva antes de enviar: dos ejecuciones simultáneas no duplican el aviso.
-    if (!(await store.claimReminder(item.event.id, item.occurrence))) continue
+    // Se reserva antes de enviar, por actividad, ocurrencia y anticipación: ni dos ejecuciones
+    // simultáneas ni el aviso fijo de 1 minuto se pisan con los adicionales.
+    if (!(await store.claimReminder(item.event.id, item.occurrence, item.minutesBefore))) continue
     const message = reminderMessage(item, today)
     const results = await Promise.all(channels.map(async (channel) => {
       try {
@@ -65,7 +66,7 @@ export const GET = handler(async (request) => {
     if (results.some(Boolean)) sent++
     else {
       // Ningún canal lo entregó: se libera para reintentar mientras siga en la ventana.
-      await store.releaseReminder(item.event.id, item.occurrence)
+      await store.releaseReminder(item.event.id, item.occurrence, item.minutesBefore)
       failed++
     }
   }

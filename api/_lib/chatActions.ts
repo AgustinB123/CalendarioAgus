@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { diffDays, longDate, now, toTime, weekdayOf } from '../../src/lib/dates.js'
+import { describeLeads, MAX_LEADS, toMinutes as leadMinutes } from '../../src/lib/leadTime.js'
 import { datesInScope } from '../../src/lib/history.js'
 import { findConflicts, freeSlots, getDay } from '../../src/lib/scheduleEngine.js'
 import { MAX_CATEGORIES, nameError, normalize, PALETTE } from '../../src/lib/categories.js'
 import { isDate, parseEventInput, type EventInput } from '../../src/lib/validation.js'
-import type { Category, DeleteScope, EventItem, ISODate, LocalTime, UserRole } from '../../src/types/index.js'
+import type { Category, DeleteScope, EventItem, ISODate, LocalTime, Reminder, ReminderChannel, UserRole } from '../../src/types/index.js'
 import { commit, limitGuestCreations, prepareCreate, prepareRemove, prepareUpdate } from './agendaActions.js'
 import { seal, unseal } from './auth.js'
 import { HttpError } from './http.js'
@@ -91,6 +92,29 @@ function find(events: EventItem[], id: unknown) {
   return event
 }
 
+const CHANNEL_NAMES: Record<ReminderChannel, string> = { push: 'Push', telegram: 'Telegram', whatsapp: 'WhatsApp' }
+
+/**
+ * Avisos adicionales que pide el modelo: `{ before: [{ amount: 2, unit: 'days' }], channels }`.
+ * Reemplazan a los anteriores; una lista vacía los quita. El aviso fijo de 1 minuto no se toca.
+ */
+function reminderFrom(value: unknown, base?: Reminder): Reminder | undefined {
+  if (value === undefined) return base
+  if (value === null) return undefined
+  if (typeof value !== 'object' || !Array.isArray((value as Args).before)) throw new Invalid('El recordatorio necesita "before": una lista de { amount, unit } con unit minutes, hours o days.')
+  const { before, channels } = value as { before: unknown[]; channels?: unknown }
+  if (before.length > MAX_LEADS) throw new Invalid(`Máximo ${MAX_LEADS} recordatorios adicionales.`)
+  const minutes = before.map((b) => {
+    const { amount, unit } = (b ?? {}) as Args
+    const total = leadMinutes(amount, unit)
+    if (total === null) throw new Invalid('Cada aviso necesita una cantidad entera mayor a 0 y unit minutes, hours o days (máximo 30 días).')
+    return total
+  })
+  if (!minutes.length) return undefined
+  const chosen = Array.isArray(channels) && channels.length ? channels : (base?.channels ?? ['telegram'])
+  return { enabled: true, minutesBefore: [...new Set(minutes)].sort((a, b) => a - b), channels: chosen as ReminderChannel[] }
+}
+
 /** Combina lo que mandó el modelo con la actividad existente (si la hay) y lo valida. */
 function buildInput(args: Args, categories: Category[], base?: EventItem): EventInput {
   const date = args.date ?? base?.startDate
@@ -113,7 +137,6 @@ function buildInput(args: Args, categories: Category[], base?: EventItem): Event
   const categoryId = wanted === undefined && base && categories.some((c) => c.id === base.categoryId)
     ? base.categoryId
     : resolveCategory(wanted, categories).id
-  const reminder = args.reminder as Args | undefined
   const input = parseEventInput({
     title: args.title ?? base?.title,
     categoryId,
@@ -123,7 +146,7 @@ function buildInput(args: Args, categories: Category[], base?: EventItem): Event
     allowOverlap: base?.allowOverlap ?? false,
     location: args.location ?? base?.location,
     description: args.notes ?? base?.description,
-    reminder: reminder ? { enabled: true, ...reminder } : base?.reminder,
+    reminder: reminderFrom(args.reminder, base?.reminder),
   })
   const rule = input?.recurrence
   if (input && rule?.type === 'weekly' && (args.date !== undefined || args.recurrence) && !rule.weekdays.includes(weekdayOf(input.startDate))) {
@@ -264,7 +287,7 @@ function describe(input: EventInput, categories: Category[]) {
     repeat && `• Repite: ${repeat}`,
     input.location && `• Lugar: ${input.location}`,
     input.description && `• Notas: ${input.description}`,
-    reminder?.enabled && `• Recordatorio: ${reminder.minutesBefore} min antes (${reminder.channels.join(', ')}). Todavía no se envían solos.`,
+    reminder?.enabled && reminder.minutesBefore.length > 0 && `• Avisos: ${describeLeads(reminder.minutesBefore)} antes (${reminder.channels.map((c) => CHANNEL_NAMES[c]).join(', ')})`,
   ].filter(Boolean).join('\n')
 }
 

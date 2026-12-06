@@ -27,13 +27,13 @@ export function memoryStore(): Store {
     deleteSubscription: async (endpoint) => {
       db.subscriptions = db.subscriptions.filter((s) => s.endpoint !== endpoint)
     },
-    claimReminder: async (eventId, occurrence) => {
-      const key = `${eventId}|${occurrence}`
+    claimReminder: async (eventId, occurrence, minutesBefore) => {
+      const key = `${eventId}|${occurrence}|${minutesBefore}`
       if (db.reminders.has(key)) return false
       db.reminders.add(key)
       return true
     },
-    releaseReminder: async (eventId, occurrence) => void db.reminders.delete(`${eventId}|${occurrence}`),
+    releaseReminder: async (eventId, occurrence, minutesBefore) => void db.reminders.delete(`${eventId}|${occurrence}|${minutesBefore}`),
     pruneReminders: async () => {},
     listCategories: async () => db.categories,
     insertCategory: async (category) => void db.categories.push(category),

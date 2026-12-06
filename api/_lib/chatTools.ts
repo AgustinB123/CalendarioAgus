@@ -25,11 +25,19 @@ function eventFields(categories: Category[]) {
     },
     reminder: {
       type: 'object',
+      description: 'Avisos ADICIONALES (toda actividad de Admin ya avisa por Telegram 1 minuto antes, sin pedirlo). Para quitar los adicionales: before vacío.',
       properties: {
-        minutesBefore: { type: 'integer' },
-        channels: { type: 'array', items: { type: 'string', enum: ['push', 'telegram', 'whatsapp'] } },
+        before: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: { amount: { type: 'integer', description: 'Cantidad, mayor a 0' }, unit: { type: 'string', enum: ['minutes', 'hours', 'days'] } },
+            required: ['amount', 'unit'],
+          },
+        },
+        channels: { type: 'array', items: { type: 'string', enum: ['push', 'telegram', 'whatsapp'] }, description: 'Por defecto telegram' },
       },
-      required: ['minutesBefore', 'channels'],
+      required: ['before'],
     },
   }
 }

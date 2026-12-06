@@ -19,8 +19,8 @@ export interface FormValues {
   duration: Duration
   /** Solo se usa con `duration: 'date'`. */
   until: ISODate | ''
-  remind: boolean
-  minutesBefore: number
+  /** Anticipaciones adicionales en minutos. El aviso fijo de 1 minuto no se configura. */
+  leads: number[]
   channels: ReminderChannel[]
   allowOverlap: boolean
 }
@@ -38,7 +38,7 @@ export function initialValues(event: EventItem | undefined, draft: Draft, catego
       title: '', categoryId: draft.categoryId ?? categoryId, date: draft.date, allDay: false,
       startTime: draft.startTime ?? '09:00', endTime: draft.endTime ?? '10:00',
       repeat: 'none', interval: 1, weekdays: [weekdayOf(draft.date)], duration: 'month', until: '', allowOverlap: false,
-      remind: false, minutesBefore: 30, channels: ['telegram'],
+      leads: [], channels: ['telegram'],
     }
   }
   const { recurrence: rule, schedule } = event
@@ -56,8 +56,7 @@ export function initialValues(event: EventItem | undefined, draft: Draft, catego
     weekdays: rule.type === 'weekly' ? [...rule.weekdays] : [startDay],
     duration: rule.type === 'none' ? 'month' : 'until' in rule && rule.until ? 'date' : 'forever',
     until: 'until' in rule ? (rule.until ?? '') : '',
-    remind: event.reminder?.enabled ?? false,
-    minutesBefore: event.reminder?.minutesBefore ?? 30,
+    leads: event.reminder?.enabled ? [...event.reminder.minutesBefore] : [],
     channels: event.reminder?.channels ?? ['telegram'],
     allowOverlap: event.allowOverlap,
   }
@@ -105,7 +104,7 @@ export function validate(v: FormValues): string | null {
       }
     }
   }
-  if (v.remind && v.channels.length === 0) return 'Elegí al menos un canal de aviso.'
+  if (v.leads.length > 0 && v.channels.length === 0) return 'Elegí al menos un canal de aviso.'
   if (!Number.isInteger(v.interval) || v.interval < 1 || v.interval > 365) return 'El intervalo debe estar entre 1 y 365.'
   return null
 }
@@ -155,7 +154,7 @@ export function toEvent(values: FormValues, role: UserRole, original?: EventItem
       : { allDay: false, startTime, endTime, endDayOffset: previousOffset > 1 ? previousOffset : crosses },
     recurrence: buildRecurrence(v, original),
     allowOverlap: v.allowOverlap,
-    reminder: v.remind ? { enabled: true, minutesBefore: v.minutesBefore, channels: v.channels } : undefined,
+    reminder: v.leads.length ? { enabled: true, minutesBefore: [...v.leads].sort((a, b) => a - b), channels: v.channels } : undefined,
     createdAt: original?.createdAt ?? timestamp,
     createdByRole: original?.createdByRole ?? role,
     ...(original && { updatedAt: timestamp, updatedByRole: role }),

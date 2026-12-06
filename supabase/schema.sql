@@ -58,9 +58,29 @@ create table if not exists public.push_subscriptions (
 create table if not exists public.sent_reminders (
   event_id         text not null,
   occurrence_start text not null,            -- 'YYYY-MM-DDTHH:mm', hora de Argentina
+  minutes_before   integer not null default 0, -- anticipación de este aviso (1 = el aviso fijo)
   sent_at          timestamptz not null default now(),
-  primary key (event_id, occurrence_start)
+  primary key (event_id, occurrence_start, minutes_before)
 );
+
+-- Migración para bases creadas antes de los recordatorios múltiples: suma la columna y
+-- pasa la clave primaria de (actividad, ocurrencia) a (actividad, ocurrencia, anticipación).
+alter table public.sent_reminders add column if not exists minutes_before integer not null default 0;
+do $$
+declare
+  pk text;
+begin
+  select conname into pk from pg_constraint
+   where conrelid = 'public.sent_reminders'::regclass and contype = 'p';
+  if pk is not null and not exists (
+    select 1 from pg_index i
+      join pg_attribute a on a.attrelid = i.indrelid and a.attnum = any (i.indkey)
+     where i.indrelid = 'public.sent_reminders'::regclass and i.indisprimary and a.attname = 'minutes_before'
+  ) then
+    execute format('alter table public.sent_reminders drop constraint %I', pk);
+    alter table public.sent_reminders add primary key (event_id, occurrence_start, minutes_before);
+  end if;
+end $$;
 create index if not exists sent_reminders_sent_at_idx on public.sent_reminders (sent_at);
 
 -- Intentos de PIN y altas de invitados, para limitar abusos. La clave no guarda la IP en claro.

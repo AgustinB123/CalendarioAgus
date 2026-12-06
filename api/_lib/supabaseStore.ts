@@ -26,12 +26,13 @@ export function supabaseStore(url: string, key: string): Store {
     async deleteSubscription(endpoint) {
       check(await db.from('push_subscriptions').delete().eq('endpoint', endpoint))
     },
-    async claimReminder(eventId, occurrence) {
-      const rows = check(await db.from('sent_reminders').upsert({ event_id: eventId, occurrence_start: occurrence }, { onConflict: 'event_id,occurrence_start', ignoreDuplicates: true }).select())
+    async claimReminder(eventId, occurrence, minutesBefore) {
+      const row = { event_id: eventId, occurrence_start: occurrence, minutes_before: minutesBefore }
+      const rows = check(await db.from('sent_reminders').upsert(row, { onConflict: 'event_id,occurrence_start,minutes_before', ignoreDuplicates: true }).select())
       return (rows as unknown[]).length > 0
     },
-    async releaseReminder(eventId, occurrence) {
-      check(await db.from('sent_reminders').delete().eq('event_id', eventId).eq('occurrence_start', occurrence))
+    async releaseReminder(eventId, occurrence, minutesBefore) {
+      check(await db.from('sent_reminders').delete().eq('event_id', eventId).eq('occurrence_start', occurrence).eq('minutes_before', minutesBefore))
     },
     async pruneReminders() {
       check(await db.from('sent_reminders').delete().lt('sent_at', new Date(Date.now() - 30 * 864e5).toISOString()))

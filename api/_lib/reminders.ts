@@ -1,6 +1,8 @@
 import { diffDays, longDate, range, toMinutes } from '../../src/lib/dates.js'
+import { formatLead } from '../../src/lib/leadTime.js'
 import { occursOn } from '../../src/lib/scheduleEngine.js'
-import type { EventItem, ISODate, LocalTime } from '../../src/types/index.js'
+import { normalizeReminder } from '../../src/lib/validation.js'
+import type { EventItem, ISODate, LocalTime, ReminderChannel } from '../../src/types/index.js'
 
 /**
  * Cuánto atrás se busca un aviso cuya hora ya pasó. Es más que el intervalo del cron para
@@ -8,13 +10,31 @@ import type { EventItem, ISODate, LocalTime } from '../../src/types/index.js'
  */
 export const WINDOW_MINUTES = 10
 
+/** Aviso fijo: toda actividad de Admin con hora avisa por Telegram 1 minuto antes. No se configura. */
+export const FIXED_LEAD = 1
+
 export interface Due {
   event: EventItem
   date: ISODate
   startTime: LocalTime
-  /** Clave de la ocurrencia: junto con el id de la actividad identifica un aviso. */
+  /** Clave de la ocurrencia: junto con el id y la anticipación identifica un aviso. */
   occurrence: string
-  minutesUntil: number
+  /** Anticipación de este aviso. */
+  minutesBefore: number
+  channels: ReminderChannel[]
+}
+
+/** Anticipaciones de una actividad con sus canales: el aviso fijo más los adicionales. */
+export function leadsOf(event: EventItem): Map<number, ReminderChannel[]> {
+  const leads = new Map<number, ReminderChannel[]>([[FIXED_LEAD, ['telegram']]])
+  // Un dato guardado con el formato anterior (un solo número) no debe frenar a los demás avisos.
+  const reminder = normalizeReminder(event.reminder)
+  if (!reminder?.enabled) return leads
+  for (const lead of reminder.minutesBefore) {
+    // Si coincide con el aviso fijo, se suman los canales en lugar de duplicar el envío.
+    leads.set(lead, [...new Set([...(leads.get(lead) ?? []), ...reminder.channels])])
+  }
+  return leads
 }
 
 /**
@@ -24,40 +44,36 @@ export interface Due {
  * disparar mensajes al celular de Agustín.
  */
 export function dueReminders(events: EventItem[], today: ISODate, minutes: number): Due[] {
-  const nowIndex = minutes
   const due: Due[] = []
   for (const event of events) {
-    const { reminder, schedule } = event
-    if (!reminder?.enabled || schedule.allDay || reminder.channels.length === 0) continue
+    const { schedule } = event
+    if (schedule.allDay) continue
     if (event.createdByRole !== 'admin' && event.updatedByRole !== 'admin') continue
-    // Un aviso con un día de anticipación se dispara el día anterior.
-    const horizon = Math.ceil(reminder.minutesBefore / 1440) + 1
+    const leads = leadsOf(event)
+    // Se mira hacia adelante lo necesario para el aviso más anticipado (1 día antes = mañana).
+    const horizon = Math.ceil(Math.max(...leads.keys()) / 1440) + 1
     for (const date of range(today, horizon + 1)) {
       if (!occursOn(event, date)) continue
       const start = diffDays(today, date) * 1440 + toMinutes(schedule.startTime)
-      const at = start - reminder.minutesBefore
-      if (at <= nowIndex && at > nowIndex - WINDOW_MINUTES && start > nowIndex - 5) {
-        due.push({ event, date, startTime: schedule.startTime, occurrence: `${date}T${schedule.startTime}`, minutesUntil: start - nowIndex })
+      for (const [lead, channels] of leads) {
+        const at = start - lead
+        if (at <= minutes && at > minutes - WINDOW_MINUTES && start > minutes - 5) {
+          due.push({ event, date, startTime: schedule.startTime, occurrence: `${date}T${schedule.startTime}`, minutesBefore: lead, channels })
+        }
       }
     }
   }
   return due
 }
 
-function lead(minutes: number) {
-  if (minutes <= 0) return 'ahora'
-  if (minutes < 60) return `en ${minutes} min`
-  if (minutes < 1440) return `en ${Math.round(minutes / 60)} h`
-  return ''
-}
-
-export function reminderMessage({ event, date, startTime, minutesUntil }: Due, today: ISODate) {
+export function reminderMessage({ event, date, startTime, minutesBefore }: Due, today: ISODate) {
+  const place = event.location && `Lugar: ${event.location}`
+  if (minutesBefore === FIXED_LEAD) return [`⏰ ¡Empieza ahora! ${event.title} — ${startTime}`, place].filter(Boolean).join('\n')
   const day = date === today ? 'hoy' : diffDays(today, date) === 1 ? 'mañana' : longDate(date)
-  const when = lead(minutesUntil)
   return [
     `⏰ ${event.title}`,
-    `Empieza ${day} a las ${startTime}${when ? ` (${when})` : ''}`,
-    event.location && `Lugar: ${event.location}`,
+    `Empieza ${day} a las ${startTime} (en ${formatLead(minutesBefore)})`,
+    place,
     event.description && `Notas: ${event.description.slice(0, 200)}`,
   ].filter(Boolean).join('\n')
 }

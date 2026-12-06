@@ -1,3 +1,4 @@
+import { MAX_LEAD_MINUTES, MAX_LEADS } from './leadTime.js'
 import type { EventItem, EventSchedule, ISODate, LocalTime, RecurrenceConfig, Reminder, ReminderChannel, Weekday } from '../types/index.js'
 
 /** Campos de una actividad que puede decidir quien la envía; el resto lo pone el servidor. */
@@ -54,13 +55,24 @@ function recurrence(v: unknown): RecurrenceConfig | null {
   }
 }
 
+/** Acepta la forma anterior (un solo número) y la nueva (lista). */
+function leads(v: unknown): number[] | null {
+  const list = Array.isArray(v) ? (v as unknown[]) : [v]
+  if (list.length > MAX_LEADS || !list.every((n) => isInt(n, 0, MAX_LEAD_MINUTES))) return null
+  return [...new Set(list as number[])].filter((n) => n > 0).sort((a, b) => a - b)
+}
+
 function reminder(v: unknown): Reminder | null {
-  if (!isObject(v) || typeof v.enabled !== 'boolean' || !isInt(v.minutesBefore, 0, 10_080)) return null
+  if (!isObject(v) || typeof v.enabled !== 'boolean') return null
+  const before = leads(v.minutesBefore)
   const known: ReminderChannel[] = ['push', 'telegram', 'whatsapp']
   const channels = v.channels
-  if (!Array.isArray(channels) || !channels.every((c) => known.includes(c as ReminderChannel))) return null
-  return { enabled: v.enabled, minutesBefore: v.minutesBefore, channels: known.filter((c) => channels.includes(c)) }
+  if (!before || !Array.isArray(channels) || !channels.every((c) => known.includes(c as ReminderChannel))) return null
+  return { enabled: v.enabled, minutesBefore: before, channels: known.filter((c) => channels.includes(c)) }
 }
+
+/** Para datos ya guardados: convierte el formato anterior y descarta lo inválido. */
+export const normalizeReminder = (v: unknown): Reminder | undefined => (v == null ? undefined : (reminder(v) ?? undefined))
 
 /** Reconstruye la actividad campo por campo; descarta lo desconocido. `null` = inválida. */
 export function parseEventInput(v: unknown): EventInput | null {

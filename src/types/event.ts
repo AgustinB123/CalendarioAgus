@@ -14,8 +14,12 @@ export type ReminderChannel = 'push' | 'telegram' | 'whatsapp'
 
 export interface Reminder {
   enabled: boolean
-  /** Anticipación respecto del inicio de cada ocurrencia. */
-  minutesBefore: number
+  /**
+   * Avisos adicionales, en minutos antes del inicio de cada ocurrencia (de menor a mayor).
+   * Aparte de estos, toda actividad de Admin avisa por Telegram 1 minuto antes.
+   */
+  minutesBefore: number[]
+  /** Canales de los avisos adicionales. */
   channels: ReminderChannel[]
 }
 

@@ -1,3 +1,4 @@
+import { normalizeReminder } from '../../src/lib/validation.js'
 import type { Category, EventItem, HistoryLog, ISODate, UserRole } from '../../src/types/index.js'
 
 export interface CategoryRow {
@@ -78,7 +79,7 @@ export function toEvent(row: EventRow): EventItem {
     schedule: row.schedule,
     recurrence,
     allowOverlap: row.allow_overlap,
-    ...(row.reminder && { reminder: row.reminder }),
+    ...(row.reminder && { reminder: normalizeReminder(row.reminder) }),
     createdAt: row.created_at,
     createdByRole: row.created_by_role,
     ...(row.updated_at && { updatedAt: row.updated_at }),
