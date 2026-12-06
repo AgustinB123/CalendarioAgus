@@ -104,7 +104,7 @@ export function EventForm({ event, draft, events, categories, onCreateCategory, 
             {conflicts.length > 3 && <p>y {conflicts.length - 3} coincidencias más.</p>}
           </div>
         )}
-        <ReminderFields values={values} onChange={change} />
+        <ReminderFields values={values} onChange={change} isAdmin={role === 'admin'} />
       </form>
     </Sheet>
   )

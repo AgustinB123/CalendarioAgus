@@ -1,19 +1,25 @@
 import { useState } from 'react'
 
-interface ChannelCardProps {
-  title: string
-  disabled: boolean
-  /** Devuelve el texto de resultado a mostrar. */
-  onTest: () => Promise<string>
+export interface TestResult {
+  ok: boolean
+  text: string
 }
 
-export function ChannelCard({ title, disabled, onTest }: ChannelCardProps) {
-  const [result, setResult] = useState('')
+interface ChannelCardProps {
+  title: string
+  /** Texto del botón, por ejemplo «Probar Telegram ahora». */
+  action: string
+  disabled: boolean
+  onTest: () => Promise<TestResult>
+}
+
+export function ChannelCard({ title, action, disabled, onTest }: ChannelCardProps) {
+  const [result, setResult] = useState<TestResult | null>(null)
   const [sending, setSending] = useState(false)
 
   async function run() {
     setSending(true)
-    setResult('Enviando…')
+    setResult({ ok: true, text: 'Enviando…' })
     setResult(await onTest())
     setSending(false)
   }
@@ -22,10 +28,15 @@ export function ChannelCard({ title, disabled, onTest }: ChannelCardProps) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-semibold text-yellow-200">{title}</h3>
         <button type="button" className="btn btn-gold" disabled={disabled || sending} onClick={() => void run()}>
-          Probar envío
+          {sending ? 'Enviando…' : action}
         </button>
       </div>
-      <p role="status" className="text-sm wrap-break-word text-zinc-300 not-empty:mt-2">{result}</p>
+      {result && (
+        <p role={result.ok ? 'status' : 'alert'}
+          className={`mt-2 text-sm wrap-break-word ${result.ok ? 'text-emerald-300' : 'text-red-300'}`}>
+          {result.ok ? '✓ ' : '✗ '}{result.text}
+        </p>
+      )}
     </section>
   )
 }

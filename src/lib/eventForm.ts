@@ -38,7 +38,7 @@ export function initialValues(event: EventItem | undefined, draft: Draft, catego
       title: '', categoryId: draft.categoryId ?? categoryId, date: draft.date, allDay: false,
       startTime: draft.startTime ?? '09:00', endTime: draft.endTime ?? '10:00',
       repeat: 'none', interval: 1, weekdays: [weekdayOf(draft.date)], duration: 'month', until: '', allowOverlap: false,
-      remind: false, minutesBefore: 30, channels: ['push'],
+      remind: false, minutesBefore: 30, channels: ['telegram'],
     }
   }
   const { recurrence: rule, schedule } = event
@@ -58,7 +58,7 @@ export function initialValues(event: EventItem | undefined, draft: Draft, catego
     until: 'until' in rule ? (rule.until ?? '') : '',
     remind: event.reminder?.enabled ?? false,
     minutesBefore: event.reminder?.minutesBefore ?? 30,
-    channels: event.reminder?.channels ?? ['push'],
+    channels: event.reminder?.channels ?? ['telegram'],
     allowOverlap: event.allowOverlap,
   }
 }

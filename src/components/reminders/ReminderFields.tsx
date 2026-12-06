@@ -5,9 +5,10 @@ import { ChoiceChips } from '../ui/ChoiceChips'
 interface ReminderFieldsProps {
   values: FormValues
   onChange: (changes: Partial<FormValues>) => void
+  isAdmin: boolean
 }
 
-export function ReminderFields({ values, onChange }: ReminderFieldsProps) {
+export function ReminderFields({ values, onChange, isAdmin }: ReminderFieldsProps) {
   const { channels } = values
   return (
     <div className="space-y-3">
@@ -21,7 +22,9 @@ export function ReminderFields({ values, onChange }: ReminderFieldsProps) {
             onToggle={(m) => onChange({ minutesBefore: m })} />
           <ChoiceChips label="Canales de aviso" options={CHANNELS} isSelected={(c) => channels.includes(c)}
             onToggle={(c) => onChange({ channels: channels.includes(c) ? channels.filter((x) => x !== c) : [...channels, c] })} />
-          <p className="text-xs text-zinc-400">Por ahora se guarda tu elección: los avisos todavía no se envían solos.</p>
+          <p className="text-xs text-zinc-400">
+            {isAdmin ? 'Se envía solo, por los canales elegidos, antes de que empiece.' : 'Los avisos se envían solos solo para las actividades que Agustín crea o aprueba.'}
+          </p>
         </div>
       )}
     </div>

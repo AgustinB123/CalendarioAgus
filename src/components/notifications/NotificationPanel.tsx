@@ -3,28 +3,28 @@ import { api } from '../../lib/api'
 import { notificationError, subscribeToPush } from '../../lib/notifications'
 import type { ReminderChannel } from '../../types'
 import { Sheet } from '../ui/Sheet'
-import { ChannelCard } from './ChannelCard'
+import { ChannelCard, type TestResult } from './ChannelCard'
 
-const CHANNELS: [ReminderChannel, string][] = [
-  ['push', 'Push (navegador / PWA)'],
-  ['telegram', 'Telegram (Bot)'],
-  ['whatsapp', 'WhatsApp (CallMeBot)'],
+const CHANNELS: [ReminderChannel, string, string][] = [
+  ['telegram', 'Telegram (Bot)', 'Probar Telegram ahora'],
+  ['whatsapp', 'WhatsApp (CallMeBot)', 'Probar WhatsApp ahora'],
+  ['push', 'Push (navegador / PWA)', 'Probar Push ahora'],
 ]
 
-async function test(channel: ReminderChannel, message: string) {
+async function test(channel: ReminderChannel, message: string): Promise<TestResult> {
   try {
     if (channel === 'push') {
       const problem = await subscribeToPush()
-      if (problem) return problem
+      if (problem) return { ok: false, text: problem }
     }
-    return (await api.testNotification(channel, message)).message
+    return { ok: true, text: (await api.testNotification(channel, message)).message }
   } catch (error) {
-    return notificationError(error)
+    return { ok: false, text: notificationError(error) }
   }
 }
 
 export function NotificationPanel({ onClose }: { onClose: () => void }) {
-  const [message, setMessage] = useState('Prueba de aviso desde Agenda Agustín')
+  const [message, setMessage] = useState('Prueba desde Agenda Agustín')
   const text = message.trim()
   const empty = text.length === 0
 
@@ -35,8 +35,8 @@ export function NotificationPanel({ onClose }: { onClose: () => void }) {
           <input className="input" value={message} maxLength={200} onChange={(e) => setMessage(e.target.value)} />
         </label>
         {empty && <p className="text-sm text-yellow-200">Escribí un mensaje para probar.</p>}
-        {CHANNELS.map(([channel, title]) => (
-          <ChannelCard key={channel} title={title} disabled={empty} onTest={() => test(channel, text)} />
+        {CHANNELS.map(([channel, title, action]) => (
+          <ChannelCard key={channel} title={title} action={action} disabled={empty} onTest={() => test(channel, text)} />
         ))}
       </div>
     </Sheet>
