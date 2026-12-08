@@ -1,4 +1,14 @@
-// Service worker mínimo para las notificaciones. No guarda nada en caché.
+// Service worker liviano: notificaciones push y requisito de instalación de la PWA.
+// NO guarda nada en caché: /api/* (AgusBot, eventos, tareas) y Supabase van siempre a la red.
+self.addEventListener('install', () => self.skipWaiting())
+self.addEventListener('activate', (event) => {
+  // Limpia cachés de versiones anteriores, si existieran.
+  event.waitUntil(caches.keys().then((keys) => Promise.all(keys.map((key) => caches.delete(key)))).then(() => self.clients.claim()))
+})
+
+// NetworkOnly: sin `respondWith`, el navegador resuelve cada pedido directo contra la red.
+self.addEventListener('fetch', () => {})
+
 self.addEventListener('push', (event) => {
   let data = {}
   try {
@@ -9,7 +19,7 @@ self.addEventListener('push', (event) => {
   event.waitUntil(
     self.registration.showNotification(data.title || 'Agenda Agustín', {
       body: data.body || '',
-      icon: '/images/profile/icon-180.jpg',
+      icon: '/images/profile/icon-192.png',
     }),
   )
 })
