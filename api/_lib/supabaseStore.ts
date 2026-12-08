@@ -1,5 +1,5 @@
 import { HttpError } from './http.js'
-import { toCategory, toEvent, toEventRow, toLog, toLogRow, type CategoryRow, type EventRow, type LogRow } from './rows.js'
+import { toCategory, toEvent, toEventRow, toLog, toLogRow, toTask, toTaskRow, type CategoryRow, type EventRow, type LogRow, type TaskRow } from './rows.js'
 import type { Store } from './store.js'
 import { createServiceClient } from './supabase.js'
 
@@ -62,6 +62,26 @@ export function supabaseStore(url: string, key: string): Store {
         p_changes: changes.map((c) => ({ event_id: c.eventId, event: c.event && toEventRow(c.event), log: toLogRow(c.log) })),
         p_delete_category: deleteCategoryId ?? null,
       }))
+    },
+    async listTasks() {
+      const rows = check(await db.from('tasks').select('*').order('created_at').order('id').limit(1000))
+      return (rows as TaskRow[]).map(toTask)
+    },
+    async insertTask(task) {
+      check(await db.from('tasks').insert(toTaskRow(task)))
+    },
+    async setTaskCompleted(id, completed) {
+      const current = check(await db.from('tasks').select('completed').eq('id', id).maybeSingle()) as { completed: boolean } | null
+      if (!current) return null
+      // Marcar una tarea que ya estaba hecha no cambia cuándo se completó.
+      if (current.completed === completed) return toTask(check(await db.from('tasks').select('*').eq('id', id).single()) as TaskRow)
+      const patch = { completed, completed_at: completed ? new Date().toISOString() : null }
+      const row = check(await db.from('tasks').update(patch).eq('id', id).select().maybeSingle()) as TaskRow | null
+      return row && toTask(row)
+    },
+    async deleteTask(id) {
+      const rows = check(await db.from('tasks').delete().eq('id', id).select('id'))
+      return (rows as unknown[]).length > 0
     },
     async hit(hitKey, windowSeconds) {
       return check(await db.rpc('register_hit', { p_key: hitKey, p_window_seconds: windowSeconds })) as number

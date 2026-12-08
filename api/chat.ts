@@ -1,7 +1,7 @@
-import type { Category, EventItem, UserRole } from '../src/types/index.js'
+import type { Category, EventItem, Task, UserRole } from '../src/types/index.js'
 import { clientKey, roleOf } from './_lib/auth.js'
 import { ADMIN_ONLY, buildActions, checkAvailability, execute, Invalid, isConfirmation, MAX_BATCH, pendingForPrompt, propose, readPending, summarize, WRITE_TOOLS, type Call } from './_lib/chatActions.js'
-import { adminIndex, agendaContext, systemPrompt } from './_lib/chatContext.js'
+import { adminIndex, agendaContext, systemPrompt, tasksContext } from './_lib/chatContext.js'
 import { asksForInternals, outOfTokens, REFUSAL, safeReply } from './_lib/chatGuard.js'
 import { toolsFor } from './_lib/chatTools.js'
 import { handler, HttpError, json, readJson } from './_lib/http.js'
@@ -32,7 +32,7 @@ function parseMessages(value: unknown): ChatMessage[] {
 }
 
 /** Deja que el modelo consulte o proponga. Nunca escribe en la base. */
-async function converse(system: string, history: ChatMessage[], role: UserRole, events: EventItem[], categories: Category[]) {
+async function converse(system: string, history: ChatMessage[], role: UserRole, events: EventItem[], categories: Category[], tasks: Task[]) {
   const messages: object[] = [{ role: 'system', content: system }, ...history]
   const tools = toolsFor(role, categories)
   const attempt = newAttempt()
@@ -62,7 +62,7 @@ async function converse(system: string, history: ChatMessage[], role: UserRole, 
     }
     if (writes.length) {
       try {
-        const actions = buildActions(writes, events, categories)
+        const actions = buildActions(writes, events, categories, tasks)
         return { reply: summarize(actions, events, categories), pending: propose(actions, role) }
       } catch (error) {
         if (!(error instanceof Invalid)) throw error
@@ -97,15 +97,16 @@ export const POST = handler(async (request) => {
   const all = role === 'guest' ? await store.hit('chat:guests', 3600) : 0
   if (mine > (role === 'admin' ? 120 : 40) || all > 200) throw new HttpError(429, 'too_many')
 
-  const [events, categories] = await Promise.all([store.listEvents(), store.listCategories()])
+  const [events, categories, tasks] = await Promise.all([store.listEvents(), store.listCategories(), store.listTasks()])
   const system = systemPrompt(
     role,
     agendaContext(events, categories),
     role === 'admin' ? adminIndex(events) : '',
     pending ? pendingForPrompt(pending.actions, categories) : '',
+    tasksContext(tasks),
   )
   try {
-    return json(await converse(system, history, role, events, categories))
+    return json(await converse(system, history, role, events, categories, tasks))
   } catch (error) {
     if (!(error instanceof AllProvidersFailed)) throw error
     if (!error.limited) throw unavailable()

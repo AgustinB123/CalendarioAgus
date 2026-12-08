@@ -90,6 +90,19 @@ create table if not exists public.rate_limits (
 );
 create index if not exists rate_limits_key_idx on public.rate_limits (key, created_at);
 
+-- Tareas pendientes ("cosas por hacer"): sin horario fijo, con fecha límite opcional.
+create table if not exists public.tasks (
+  id           text primary key,
+  title        text not null check (char_length(title) between 1 and 100),
+  notes        text check (char_length(notes) <= 500),
+  due_date     date,
+  completed    boolean not null default false,
+  completed_at timestamptz,
+  created_by   text not null check (created_by in ('guest', 'admin')),
+  created_at   timestamptz not null default now()
+);
+create index if not exists tasks_completed_idx on public.tasks (completed, due_date);
+
 insert into public.categories (id, name, color_hex) values
   ('work-study', 'Trabajo/Facultad', '#2563eb'),
   ('sport',      'Deporte',          '#16a34a'),
@@ -104,17 +117,20 @@ alter table public.event_logs         enable row level security;
 alter table public.push_subscriptions enable row level security;
 alter table public.rate_limits        enable row level security;
 alter table public.sent_reminders     enable row level security;
+alter table public.tasks              enable row level security;
 
-revoke all on public.categories, public.events, public.event_logs, public.push_subscriptions, public.rate_limits, public.sent_reminders
+revoke all on public.categories, public.events, public.event_logs, public.push_subscriptions, public.rate_limits, public.sent_reminders, public.tasks
   from anon, authenticated;
-grant select on public.categories, public.events to anon, authenticated;
-grant all on public.categories, public.events, public.event_logs, public.push_subscriptions, public.rate_limits, public.sent_reminders
+grant select on public.categories, public.events, public.tasks to anon, authenticated;
+grant all on public.categories, public.events, public.event_logs, public.push_subscriptions, public.rate_limits, public.sent_reminders, public.tasks
   to service_role;
 
 drop policy if exists "lectura publica" on public.categories;
 create policy "lectura publica" on public.categories for select to anon, authenticated using (true);
 drop policy if exists "lectura publica" on public.events;
 create policy "lectura publica" on public.events for select to anon, authenticated using (true);
+drop policy if exists "lectura publica" on public.tasks;
+create policy "lectura publica" on public.tasks for select to anon, authenticated using (true);
 
 -- Aplica cambios de actividades y sus registros en una sola transacción.
 -- p_changes: [{ "event_id": text, "event": fila | null, "log": fila }]

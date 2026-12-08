@@ -3,6 +3,7 @@ import { AgendaView } from './components/agenda/AgendaView'
 import { SummaryPanel } from './components/agenda/SummaryPanel'
 import type { AgendaContext } from './components/agenda/types'
 import { AssistantPanel } from './components/assistant/AssistantPanel'
+import { TasksPanel } from './components/tasks/TasksPanel'
 import { PinModal } from './components/auth/PinModal'
 import { DeleteScopeSheet } from './components/events/DeleteScopeSheet'
 import { EventForm } from './components/events/EventForm'
@@ -94,7 +95,11 @@ export default function App() {
             <summary className="min-h-6 cursor-pointer font-semibold">Resumen: hoy y próximos 7 días</summary>
             <div className="mt-3"><SummaryPanel ctx={ctx} /></div>
           </details>
-          <AgendaView ctx={ctx} />
+          <div className="min-w-0 space-y-4">
+            <AgendaView ctx={ctx} />
+            <TasksPanel tasks={data.tasks} today={today} isAdmin={role === 'admin'} onAdd={agenda.addTask}
+              onToggle={agenda.setTaskCompleted} onDelete={(id) => void agenda.removeTask(id)} />
+          </div>
           <aside className="panel hidden lg:block" aria-label="Resumen"><SummaryPanel ctx={ctx} /></aside>
         </div>
       </main>

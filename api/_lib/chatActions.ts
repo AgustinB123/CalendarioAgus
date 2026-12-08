@@ -4,11 +4,13 @@ import { describeLeads, MAX_LEADS, toMinutes as leadMinutes } from '../../src/li
 import { datesInScope } from '../../src/lib/history.js'
 import { findConflicts, freeSlots, getDay } from '../../src/lib/scheduleEngine.js'
 import { MAX_CATEGORIES, nameError, normalize, PALETTE } from '../../src/lib/categories.js'
+import { parseTaskInput, type TaskInput } from '../../src/lib/tasks.js'
 import { isDate, parseEventInput, type EventInput } from '../../src/lib/validation.js'
-import type { Category, DeleteScope, EventItem, ISODate, LocalTime, Reminder, ReminderChannel, UserRole } from '../../src/types/index.js'
+import type { Category, DeleteScope, EventItem, ISODate, LocalTime, Reminder, ReminderChannel, Task, UserRole } from '../../src/types/index.js'
 import { commit, limitGuestCreations, prepareCreate, prepareRemove, prepareUpdate } from './agendaActions.js'
 import { seal, unseal } from './auth.js'
 import { HttpError } from './http.js'
+import { limitGuestTasks, newTask } from './taskActions.js'
 import type { Change, Store } from './store.js'
 
 type Args = Record<string, unknown>
@@ -18,6 +20,9 @@ export type Action =
   | { kind: 'create'; input: EventInput }
   | { kind: 'update'; id: string; version: string; input: EventInput }
   | { kind: 'delete'; id: string; version: string; scope: DeleteScope; date: ISODate }
+  /** Tarea pendiente (sin horario fijo): va a la tabla `tasks`, no al calendario. */
+  | { kind: 'task'; input: TaskInput }
+  | { kind: 'complete'; id: string; title: string; completed: boolean }
 
 interface Pending {
   actions: Action[]
@@ -198,7 +203,7 @@ export interface Call {
   args: Args
 }
 
-export const WRITE_TOOLS = ['create_event', 'update_event', 'delete_event', 'create_events_batch', 'edit_events_batch', 'create_category']
+export const WRITE_TOOLS = ['create_event', 'update_event', 'delete_event', 'create_events_batch', 'edit_events_batch', 'create_category', 'create_task', 'complete_task']
 export const ADMIN_ONLY = ['update_event', 'delete_event', 'edit_events_batch', 'create_category']
 
 const list = (value: unknown, label: string): Args[] => {
@@ -206,6 +211,21 @@ const list = (value: unknown, label: string): Args[] => {
     throw new Invalid(`"${label}" debe ser una lista con al menos un elemento.`)
   }
   return value as Args[]
+}
+
+function buildTask(args: Args): Action {
+  const input = parseTaskInput({ title: args.title, notes: args.notes, dueDate: args.dueDate })
+  if (!input) throw new Invalid('Tarea inválida: el título es obligatorio (máx. 100) y dueDate, si hay, va en formato YYYY-MM-DD.')
+  if (input.dueDate && input.dueDate < now().date) throw new Invalid(`La fecha límite ${input.dueDate} ya pasó; hoy es ${now().date}.`)
+  return { kind: 'task', input }
+}
+
+function buildComplete(args: Args, tasks: Task[]): Action {
+  const task = tasks.find((t) => t.id === args.taskId)
+  if (!task) throw new Invalid('No existe una tarea con ese taskId. Usá uno de la lista de TAREAS.')
+  const completed = args.completed !== false
+  if (task.completed === completed) throw new Invalid(`«${task.title}» ya estaba ${completed ? 'hecha' : 'pendiente'}.`)
+  return { kind: 'complete', id: task.id, title: task.title, completed }
 }
 
 function buildOne(tool: string, args: Args, events: EventItem[], categories: Category[]): Action {
@@ -229,7 +249,7 @@ function projected(actions: Action[], events: EventItem[]) {
   const gone = new Set(actions.flatMap((a) => (a.kind === 'update' || (a.kind === 'delete' && a.scope === 'series') ? [a.id] : [])))
   const items = events.filter((e) => !gone.has(e.id))
   const own = actions.map((a, i): EventItem | null =>
-    a.kind === 'delete' || a.kind === 'category' ? null : { ...a.input, id: a.kind === 'update' ? a.id : `nuevo-${i}`, createdAt: '', createdByRole: 'guest' })
+    a.kind === 'delete' || a.kind === 'category' || a.kind === 'task' || a.kind === 'complete' ? null : { ...a.input, id: a.kind === 'update' ? a.id : `nuevo-${i}`, createdAt: '', createdByRole: 'guest' })
   return { items: [...items, ...own.filter((e) => e !== null)], own }
 }
 
@@ -241,7 +261,7 @@ function overlaps(actions: Action[], events: EventItem[]) {
   )
 }
 
-export function buildActions(calls: Call[], events: EventItem[], existing: Category[]): Action[] {
+export function buildActions(calls: Call[], events: EventItem[], existing: Category[], tasks: Task[]): Action[] {
   let actions: Action[] = []
   // Las categorías nuevas se arman primero: las actividades de este mismo pedido pueden usarlas.
   const categories = [...existing]
@@ -251,7 +271,9 @@ export function buildActions(calls: Call[], events: EventItem[], existing: Categ
     actions.push(action)
   }
   for (const { name, args } of calls.filter((c) => c.name !== 'create_category')) {
-    if (name === 'create_events_batch') {
+    if (name === 'create_task') actions.push(buildTask(args))
+    else if (name === 'complete_task') actions.push(buildComplete(args, tasks))
+    else if (name === 'create_events_batch') {
       actions.push(...list(args.events, 'events').map((a) => buildOne('create_event', a, events, categories)))
     } else if (name === 'edit_events_batch') {
       actions.push(...list(args.changes, 'changes').map((c) => {
@@ -261,11 +283,11 @@ export function buildActions(calls: Call[], events: EventItem[], existing: Categ
     } else actions.push(buildOne(name, args, events, categories))
   }
   if (actions.length > MAX_BATCH) throw new Invalid(`Máximo ${MAX_BATCH} cambios por confirmación: dividilo en partes.`)
-  const ids = actions.flatMap((a) => (a.kind === 'create' || a.kind === 'category' ? [] : [a.id]))
+  const ids = actions.flatMap((a) => (a.kind === 'update' || a.kind === 'delete' ? [a.id] : []))
   if (new Set(ids).size !== ids.length) throw new Invalid('Una misma actividad aparece más de una vez: combiná los cambios en uno solo.')
   // El choque se acepta explícitamente al confirmar el resumen, que lo muestra.
   const found = overlaps(actions, events)
-  actions = actions.map((a, i) => (a.kind === 'delete' || a.kind === 'category' ? a : { ...a, input: { ...a.input, allowOverlap: a.input.allowOverlap || (found[i]?.length ?? 0) > 0 } }))
+  actions = actions.map((a, i) => (a.kind !== 'create' && a.kind !== 'update' ? a : { ...a, input: { ...a.input, allowOverlap: a.input.allowOverlap || (found[i]?.length ?? 0) > 0 } }))
   return actions
 }
 
@@ -301,6 +323,11 @@ function overlapNote(found: ReturnType<typeof findConflicts>) {
 
 function line(action: Action, events: EventItem[], categories: Category[], found: ReturnType<typeof findConflicts>) {
   if (action.kind === 'category') return `Crear la categoría «${action.category.name}» (con un color nuevo).`
+  if (action.kind === 'task') {
+    const { title, dueDate, notes } = action.input
+    return ['Agregar a tareas pendientes (sin horario fijo):', `• ${title}`, dueDate && `• Fecha límite: antes del ${longDate(dueDate)}`, notes && `• Notas: ${notes}`].filter(Boolean).join('\n')
+  }
+  if (action.kind === 'complete') return action.completed ? `Marcar como hecha la tarea «${action.title}».` : `Volver a poner como pendiente la tarea «${action.title}».`
   if (action.kind === 'create') return `Crear:\n${describe(action.input, categories)}\n${overlapNote(found)}`
   const before = find(events, action.id)
   if (action.kind === 'update') {
@@ -321,7 +348,7 @@ export function summarize(actions: Action[], events: EventItem[], existing: Cate
   const found = overlaps(actions, events)
   const lines = actions.map((a, i) => line(a, events, categories, found[i] ?? []))
   const onlyCreates = actions.every((a) => a.kind === 'create' || a.kind === 'category')
-  if (actions.length === 1 && actions[0]!.kind === 'category') return `${lines[0]}\n\n¿Confirmás?`
+  if (actions.length === 1 && (actions[0]!.kind === 'category' || actions[0]!.kind === 'task' || actions[0]!.kind === 'complete')) return `${lines[0]}\n\n¿Confirmás?`
   if (actions.length === 1) {
     const ask = onlyCreates ? '¿Querés agregar algo más o lo agendo así?' : '¿Confirmás?'
     return `${onlyCreates ? 'Resumen:\n' : ''}${lines[0]!.replace(/^Crear:\n/, '')}\n\n${ask}`
@@ -359,7 +386,7 @@ export function isConfirmation(message: string) {
 
 export async function execute(pending: Pending, store: Store, request: Request): Promise<string> {
   const { actions, role, nonce } = pending
-  if (actions.some((a) => a.kind !== 'create') && role !== 'admin') throw new HttpError(401, 'unauthorized')
+  if (actions.some((a) => a.kind !== 'create' && a.kind !== 'task' && a.kind !== 'complete') && role !== 'admin') throw new HttpError(401, 'unauthorized')
   // Cada propuesta se ejecuta una sola vez.
   if ((await store.hit(`confirm:${nonce}`, PENDING_SECONDS)) > 1) return 'Eso ya estaba confirmado.'
   const [events, existing] = await Promise.all([store.listEvents(), store.listCategories()])
@@ -373,7 +400,7 @@ export async function execute(pending: Pending, store: Store, request: Request):
   const changes: Change[] = []
   let created = 0
   for (const action of actions) {
-    if (action.kind === 'category') continue
+    if (action.kind === 'category' || action.kind === 'task' || action.kind === 'complete') continue
     if (action.kind === 'create') {
       if (!categories.some((c) => c.id === action.input.categoryId)) throw new HttpError(400, 'unknown_category')
       changes.push(prepareCreate(action.input, role))
@@ -389,28 +416,47 @@ export async function execute(pending: Pending, store: Store, request: Request):
       if (change) changes.push(change)
     }
   }
-  if (role === 'guest') await limitGuestCreations(store, request, created)
+  const newTasks = actions.flatMap((a) => (a.kind === 'task' ? [newTask(a.input, role)] : []))
+  if (role === 'guest') {
+    await limitGuestCreations(store, request, created)
+    await limitGuestTasks(store, request, newTasks.length)
+  }
   // La categoría va primero porque las actividades dependen de ella.
   for (const category of newCategories) await store.insertCategory(category)
   // Las actividades se guardan todo o nada: si algo falla, no se guarda ningún cambio.
   await commit(store, changes)
-  const rest = actions.filter((a) => a.kind !== 'category')
+  const taskNote = await applyTasks(actions, newTasks, store)
+  const rest = actions.filter((a) => a.kind !== 'category' && a.kind !== 'task' && a.kind !== 'complete')
+  if (!rest.length && !newCategories.length) return taskNote ? `Listo. ${taskNote}` : 'No hubo cambios.'
   const undo = rest.some((a) => a.kind !== 'create') ? ' Podés deshacerlo desde el historial.' : ''
   const only = rest.length === 1 ? rest[0] : undefined
   const done =
     only?.kind === 'create' ? `«${only.input.title}» ya quedó agendado.`
     : created === rest.length ? `quedaron agendadas ${created} actividades.${undo}`
     : `apliqué ${rest.length} ${rest.length === 1 ? 'cambio' : 'cambios'}.${undo}`
-  if (!newCategories.length) return `Listo, ${done}`
+  if (!newCategories.length) return `Listo, ${done}${taskNote ? `\n${taskNote}` : ''}`
   const head = `Creé ${newCategories.length === 1 ? 'la categoría' : 'las categorías'} ${newCategories.map((c) => `«${c.name}»`).join(', ')}.`
-  return rest.length ? `Listo. ${head} ${done[0]!.toUpperCase()}${done.slice(1)}` : `Listo. ${head}`
+  return rest.length ? `Listo. ${head} ${done[0]!.toUpperCase()}${done.slice(1)}${taskNote ? `\n${taskNote}` : ''}` : `Listo. ${head}${taskNote ? `\n${taskNote}` : ''}`
+}
+
+/** Guarda las tareas nuevas y marca las completadas. Devuelve el texto para la persona. */
+async function applyTasks(actions: Action[], created: Task[], store: Store): Promise<string> {
+  const notes: string[] = []
+  for (const task of created) await store.insertTask(task)
+  if (created.length) notes.push(created.length === 1 ? `«${created[0]!.title}» quedó en tus tareas pendientes.` : `Agregué ${created.length} tareas pendientes.`)
+  for (const action of actions) {
+    if (action.kind !== 'complete') continue
+    const task = await store.setTaskCompleted(action.id, action.completed)
+    notes.push(!task ? `No encontré la tarea «${action.title}»: puede que ya la hayan borrado.` : action.completed ? `«${action.title}» quedó marcada como hecha.` : `«${action.title}» volvió a estar pendiente.`)
+  }
+  return notes.join(' ')
 }
 
 /** Propuesta pendiente con nombres visibles, para el prompt del modelo. */
 export function pendingForPrompt(actions: Action[], categories: Category[]) {
   return JSON.stringify(
     actions.map((a) => {
-      if (a.kind === 'category' || a.kind === 'delete') return a
+      if (a.kind === 'category' || a.kind === 'delete' || a.kind === 'task' || a.kind === 'complete') return a
       const { categoryId, ...input } = a.input
       return { ...a, input: { ...input, categoria: categories.find((c) => c.id === categoryId)?.name ?? newName(actions, categoryId) } }
     }),

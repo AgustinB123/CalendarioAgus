@@ -54,6 +54,17 @@ export function toolsFor(role: UserRole, categories: Category[]) {
     tool('check_availability', 'Dice si un horario está disponible a cualquier hora del día y con qué actividad choca. Sin horario, lista el día.', { date: fields.date, startTime: fields.startTime, endTime: fields.endTime }, ['date']),
     tool('create_event', 'Prepara UNA actividad nueva. El sistema muestra el resumen y la guarda cuando la persona confirma.', fields, ['title', 'category', 'date']),
   ]
+  tools.push(
+    tool('create_task', 'Prepara una TAREA PENDIENTE: algo por hacer SIN horario fijo (con o sin fecha límite). Para algo con día y hora usá create_event. El sistema muestra el resumen y la guarda cuando la persona confirma.', {
+      title: text('Qué hay que hacer, breve'),
+      dueDate: text('Fecha límite YYYY-MM-DD (opcional). "Antes del 18 de agosto" = esa fecha.'),
+      notes: text('Notas (opcional)'),
+    }, ['title']),
+    tool('complete_task', 'Prepara marcar una tarea pendiente como hecha (o volver a ponerla pendiente con completed false). Usá el taskId de la lista de TAREAS. Se confirma antes de guardar.', {
+      taskId: text('id de la tarea existente'),
+      completed: { type: 'boolean', description: 'true (por defecto) = hecha; false = volver a pendiente' },
+    }, ['taskId']),
+  )
   tools.splice(2, 0, tool('create_events_batch', 'Prepara VARIAS actividades nuevas de un mismo pedido. El sistema muestra un único resumen numerado.', {
     events: { type: 'array', items: { type: 'object', properties: fields, required: ['title', 'category', 'date'] } },
   }, ['events']))

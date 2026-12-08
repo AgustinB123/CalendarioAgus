@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, ApiError, errorMessage } from '../lib/api'
-import type { Category, DeleteScope, EventItem, HistoryLog, ISODate, UserRole } from '../types'
+import type { Category, DeleteScope, EventItem, HistoryLog, ISODate, Task, UserRole } from '../types'
 
 interface Data {
   categories: Category[]
   events: EventItem[]
   history: HistoryLog[]
+  tasks: Task[]
   demo: boolean
 }
 
@@ -23,12 +24,12 @@ export function useAgenda() {
   const refresh = useCallback(async () => {
     const turn = ++latest.current
     try {
-      const [session, categories, events] = await Promise.all([api.session(), api.categories(), api.events()])
+      const [session, categories, events, tasks] = await Promise.all([api.session(), api.categories(), api.events(), api.tasks()])
       const history = session.admin ? (await api.history()).history : []
       // Si hubo un pedido más nuevo, esta respuesta ya es vieja.
       if (turn !== latest.current) return
       setRole(session.admin ? 'admin' : 'guest')
-      setData({ categories: categories.categories, events: events.events, demo: events.demo, history })
+      setData({ categories: categories.categories, events: events.events, demo: events.demo, history, tasks: tasks.tasks })
       setLoadError(null)
     } catch (error) {
       if (turn === latest.current) setLoadError(errorMessage(error))
@@ -67,6 +68,9 @@ export function useAgenda() {
     logout: () => run(api.logout),
     save: (event: EventItem, isNew: boolean) => run(() => (isNew ? api.createEvent(event) : api.updateEvent(event))),
     remove: (id: string, scope: DeleteScope, date: ISODate) => run(() => api.deleteEvent(id, scope, date)),
+    addTask: (task: { title: string; dueDate?: ISODate }) => run(() => api.createTask(task)),
+    setTaskCompleted: (id: string, completed: boolean) => run(() => api.setTaskCompleted(id, completed)),
+    removeTask: (id: string) => run(() => api.deleteTask(id)),
     undo: (logId: string) => run(() => api.undo(logId)),
     removeCategory: (id: string) => run(() => api.deleteCategory(id)),
     async createCategory(input: Omit<Category, 'id'>): Promise<Category | null> {

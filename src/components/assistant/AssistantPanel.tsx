@@ -18,7 +18,7 @@ interface Message {
   failed?: boolean
 }
 
-const QUICK = ['¿Qué tengo libre hoy?', 'Buscar hueco de 2 hs', 'Agendar actividad']
+const QUICK = ['¿Qué tengo libre hoy?', 'Buscar hueco de 2 hs', 'Agendar actividad', 'Agregar tarea pendiente']
 
 function problem(error: unknown) {
   const status = error instanceof ApiError ? error.status : -1
@@ -73,7 +73,7 @@ export function AssistantPanel({ theme, onChanged, onClose }: AssistantPanelProp
       background={<BannerImage key={theme} theme={theme} shape="tall" opacity={0.16} />}>
       <div className="min-h-0 flex-1 space-y-2 overflow-y-auto" aria-live="polite">
         <div className={`${bubble} bg-white/5`}>
-          Hola, soy AgusBot. Preguntame por horarios libres o contame qué querés agendar. Antes de guardar te pido confirmación. Respondo con inteligencia artificial: puedo equivocarme.
+          Hola, soy AgusBot. Preguntame por horarios libres o contame qué querés agendar o dejar como tarea pendiente. Antes de guardar te pido confirmación. Respondo con inteligencia artificial: puedo equivocarme.
         </div>
         {messages.map((m, i) => (
           <div key={i} className={`${bubble} ${m.role === 'user' ? 'ml-auto bg-amber-400/20' : 'bg-white/5'}`}>

@@ -1,4 +1,4 @@
-import type { Category, DeleteScope, EventItem, HistoryLog, ISODate, ReminderChannel } from '../types'
+import type { Category, DeleteScope, EventItem, HistoryLog, ISODate, ReminderChannel, Task } from '../types'
 
 export class ApiError extends Error {
   /** 0 = sin conexión. */
@@ -41,6 +41,10 @@ export const api = {
   createEvent: (event: EventItem) => request('events', 'POST', { event }),
   updateEvent: (event: EventItem) => request('events', 'PATCH', { id: event.id, event }),
   deleteEvent: (id: string, scope: DeleteScope, date: ISODate) => request('events', 'DELETE', { id, scope, date }),
+  tasks: () => request<{ tasks: Task[] }>('tasks'),
+  createTask: (task: { title: string; dueDate?: ISODate }) => request('tasks', 'POST', { task }),
+  setTaskCompleted: (id: string, completed: boolean) => request('tasks', 'PATCH', { id, completed }),
+  deleteTask: (id: string) => request('tasks', 'DELETE', { id }),
   undo: (logId: string) => request('logs/undo', 'POST', { logId }),
   chat: (messages: { role: 'user' | 'assistant'; content: string }[], pending?: string) =>
     request<{ reply: string; pending?: string; mutated?: boolean }>('chat', 'POST', { messages, pending }),

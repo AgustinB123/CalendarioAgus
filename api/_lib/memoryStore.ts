@@ -1,6 +1,6 @@
 import { mockCategories } from '../../src/data/mockCategories.js'
 import { mockEvents } from '../../src/data/mockEvents.js'
-import type { Category, EventItem, HistoryLog } from '../../src/types/index.js'
+import type { Category, EventItem, HistoryLog, Task } from '../../src/types/index.js'
 import type { PushSubscriptionData, Store } from './store.js'
 
 interface Memory {
@@ -10,6 +10,7 @@ interface Memory {
   hits: Map<string, number[]>
   subscriptions: PushSubscriptionData[]
   reminders: Set<string>
+  tasks: Task[]
 }
 
 // En `globalThis` para que sobreviva a las recargas de módulos del servidor de desarrollo.
@@ -17,7 +18,8 @@ const holder = globalThis as { agendaMemory?: Memory }
 
 /** Datos de prueba que se pierden al reiniciar. Solo desarrollo. */
 export function memoryStore(): Store {
-  const db: Memory = (holder.agendaMemory ??= { categories: [...mockCategories], events: [...mockEvents], logs: [], hits: new Map(), subscriptions: [], reminders: new Set() })
+  const db: Memory = (holder.agendaMemory ??= { categories: [...mockCategories], events: [...mockEvents], logs: [], hits: new Map(), subscriptions: [], reminders: new Set(), tasks: [] })
+  db.tasks ??= []
   return {
     demo: true,
     saveSubscription: async (subscription) => {
@@ -48,6 +50,23 @@ export function memoryStore(): Store {
         db.logs.push(log)
       }
       if (deleteCategoryId) db.categories = db.categories.filter((c) => c.id !== deleteCategoryId)
+    },
+    listTasks: async () => db.tasks,
+    insertTask: async (task) => void db.tasks.push(task),
+    async setTaskCompleted(id, completed) {
+      const index = db.tasks.findIndex((t) => t.id === id)
+      const task = db.tasks[index]
+      if (!task) return null
+      if (task.completed === completed) return task
+      const { completedAt: _old, ...rest } = task
+      const next: Task = { ...rest, completed, ...(completed && { completedAt: new Date().toISOString() }) }
+      db.tasks = db.tasks.with(index, next)
+      return next
+    },
+    async deleteTask(id) {
+      const before = db.tasks.length
+      db.tasks = db.tasks.filter((t) => t.id !== id)
+      return db.tasks.length < before
     },
     async hit(key, windowSeconds) {
       const recent = (db.hits.get(key) ?? []).filter((t) => t > Date.now() - windowSeconds * 1000)

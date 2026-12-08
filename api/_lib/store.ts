@@ -1,4 +1,4 @@
-import type { Category, EventItem, HistoryLog } from '../../src/types/index.js'
+import type { Category, EventItem, HistoryLog, Task } from '../../src/types/index.js'
 import { HttpError } from './http.js'
 import { memoryStore } from './memoryStore.js'
 import { supabaseStore } from './supabaseStore.js'
@@ -33,6 +33,12 @@ export interface Store {
   listLogs(limit: number): Promise<HistoryLog[]>
   /** Todo o nada. Opcionalmente elimina una categoría en la misma transacción. */
   apply(changes: Change[], deleteCategoryId?: string): Promise<void>
+  listTasks(): Promise<Task[]>
+  insertTask(task: Task): Promise<void>
+  /** `null` si la tarea no existe. Conserva el instante original si ya estaba hecha. */
+  setTaskCompleted(id: string, completed: boolean): Promise<Task | null>
+  /** `false` si la tarea no existe. */
+  deleteTask(id: string): Promise<boolean>
   /** Registra un intento y devuelve cuántos van en la ventana. */
   hit(key: string, windowSeconds: number): Promise<number>
   clearHits(key: string): Promise<void>

@@ -1,9 +1,10 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { now } from '../../src/lib/dates.js'
-import type { ReminderChannel } from '../../src/types/index.js'
+import type { ISODate, ReminderChannel } from '../../src/types/index.js'
 import { clientKey } from '../_lib/auth.js'
 import { sendPush, sendTelegram, sendWhatsapp } from '../_lib/channels.js'
 import { handler, HttpError, json } from '../_lib/http.js'
+import { digestMessage, digestSlot } from '../_lib/digest.js'
 import { dueReminders, reminderMessage } from '../_lib/reminders.js'
 import { getStore, type Store } from '../_lib/store.js'
 
@@ -35,6 +36,25 @@ const configured: Record<ReminderChannel, () => boolean> = {
   telegram: () => env('TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID'),
   whatsapp: () => env('CALLMEBOT_PHONE', 'CALLMEBOT_API_KEY'),
   push: () => env('VAPID_PUBLIC_KEY', 'VAPID_PRIVATE_KEY'),
+}
+
+/** Resumen de tareas y de lo que queda hoy: una sola vez por franja de 2 horas. */
+async function sendDigest(store: Store, today: ISODate, minutes: number): Promise<'sent' | 'empty' | 'failed' | 'skipped'> {
+  const slot = digestSlot({ date: today, minutes })
+  if (!slot || !configured.telegram()) return 'skipped'
+  // Se reserva la franja antes de enviar: el cron corre cada pocos minutos y no debe repetir.
+  if (!(await store.claimReminder(slot, 'digest', 0))) return 'skipped'
+  try {
+    const message = digestMessage(await store.listTasks(), await store.listEvents(), today, minutes)
+    if (!message) return 'empty'
+    await sendTelegram(message)
+    return 'sent'
+  } catch {
+    console.error('Resumen: falló el envío')
+    // Se libera para reintentar en la próxima ejecución de la misma franja.
+    await store.releaseReminder(slot, 'digest', 0)
+    return 'failed'
+  }
 }
 
 export const GET = handler(async (request) => {
@@ -70,6 +90,7 @@ export const GET = handler(async (request) => {
       failed++
     }
   }
+  const digest = await sendDigest(store, today, minutes)
   await store.pruneReminders()
-  return json({ due: due.length, sent, failed, skipped })
+  return json({ due: due.length, sent, failed, skipped, digest })
 })

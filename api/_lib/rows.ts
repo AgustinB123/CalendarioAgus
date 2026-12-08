@@ -1,5 +1,5 @@
 import { normalizeReminder } from '../../src/lib/validation.js'
-import type { Category, EventItem, HistoryLog, ISODate, UserRole } from '../../src/types/index.js'
+import type { Category, EventItem, HistoryLog, ISODate, Task, UserRole } from '../../src/types/index.js'
 
 export interface CategoryRow {
   id: string
@@ -118,3 +118,36 @@ export function toLog(row: LogRow): HistoryLog {
     ...(row.action === 'undo' && { undoneLogId: row.undone_log_id }),
   } as HistoryLog
 }
+
+export interface TaskRow {
+  id: string
+  title: string
+  notes: string | null
+  due_date: ISODate | null
+  completed: boolean
+  completed_at: string | null
+  created_by: UserRole
+  created_at: string
+}
+
+export const toTaskRow = (task: Task): TaskRow => ({
+  id: task.id,
+  title: task.title,
+  notes: task.notes ?? null,
+  due_date: task.dueDate ?? null,
+  completed: task.completed,
+  completed_at: task.completedAt ?? null,
+  created_by: task.createdBy,
+  created_at: task.createdAt,
+})
+
+export const toTask = (row: TaskRow): Task => ({
+  id: row.id,
+  title: row.title,
+  ...(row.notes && { notes: row.notes }),
+  ...(row.due_date && { dueDate: row.due_date }),
+  completed: row.completed,
+  ...(row.completed_at && { completedAt: row.completed_at }),
+  createdBy: row.created_by,
+  createdAt: row.created_at,
+})
