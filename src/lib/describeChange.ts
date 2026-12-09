@@ -4,7 +4,7 @@ import { formatDate } from './dates'
 const short = (date: ISODate) => formatDate(date, { day: '2-digit', month: '2-digit' })
 const time = (e: EventItem) => (e.schedule.allDay ? 'todo el día' : `${e.schedule.startTime}–${e.schedule.endTime}`)
 
-const REPEAT = { none: 'única', daily: 'diaria', weekly: 'semanal', dateRange: 'días seguidos', specificDates: 'fechas sueltas' }
+const REPEAT = { none: 'única', daily: 'diaria', weekly: 'semanal', monthly: 'mensual', yearly: 'anual', dateRange: 'días seguidos', specificDates: 'fechas sueltas' }
 
 function differences(a: EventItem, b: EventItem, categoryName: (id: string) => string): string[] {
   const changes: string[] = []

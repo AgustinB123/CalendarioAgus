@@ -18,6 +18,8 @@ const REPEATS: [Repeat, string][] = [
   ['weekdays', 'Elegir días'],
   ['daily', 'Todos los días'],
   ['weekly', 'Todas las semanas'],
+  ['monthly', 'Todos los meses'],
+  ['yearly', 'Todos los años'],
 ]
 
 const DURATIONS: [Duration, string][] = [
@@ -27,6 +29,10 @@ const DURATIONS: [Duration, string][] = [
   ['date', 'Hasta una fecha'],
   ['forever', 'Sin fin'],
 ]
+
+const INTERVAL_LABEL: Partial<Record<Repeat, string>> = {
+  daily: 'Cada cuántos días', monthly: 'Cada cuántos meses', yearly: 'Cada cuántos años',
+}
 
 const DAYS: [Weekday, string, string][] = [
   [1, 'L', 'Lunes'], [2, 'M', 'Martes'], [3, 'X', 'Miércoles'], [4, 'J', 'Jueves'],
@@ -43,6 +49,8 @@ export function RecurrenceFields({ values, onChange, hasSpecificDates }: Recurre
       repeat: next,
       interval: next === repeat ? values.interval : 1,
       ...(next === 'dateRange' && duration === 'forever' && { duration: 'week' as const }),
+      // Aniversarios y pagos no deberían cortarse al mes por defecto.
+      ...((next === 'monthly' || next === 'yearly') && next !== repeat && { duration: 'forever' as const }),
     })
   }
 
@@ -77,8 +85,8 @@ export function RecurrenceFields({ values, onChange, hasSpecificDates }: Recurre
       {hasDuration(repeat) && duration !== 'date' && until && (
         <p className="text-xs text-yellow-200/80">Hasta el {formatDate(until, { weekday: 'long', day: 'numeric', month: 'long' })}.</p>
       )}
-      {['daily', 'weekly', 'weekdays'].includes(repeat) && (
-        <label className="field">{repeat === 'daily' ? 'Cada cuántos días' : 'Cada cuántas semanas'}
+      {['daily', 'weekly', 'weekdays', 'monthly', 'yearly'].includes(repeat) && (
+        <label className="field">{INTERVAL_LABEL[repeat] ?? 'Cada cuántas semanas'}
           <input type="number" min={1} max={365} className="input" value={values.interval || ''}
             onChange={(e) => onChange({ interval: Number(e.target.value) })} />
         </label>

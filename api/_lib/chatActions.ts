@@ -300,6 +300,8 @@ function describe(input: EventInput, categories: Category[]) {
   const repeat =
     r.type === 'daily' ? `cada ${r.interval === 1 ? 'día' : `${r.interval} días`}${until}`
     : r.type === 'weekly' ? `${r.weekdays.map((d) => DAYS[d]).join(', ')}, cada ${r.interval === 1 ? 'semana' : `${r.interval} semanas`}${until}`
+    : r.type === 'monthly' ? `el día ${input.startDate.slice(8).replace(/^0/, '')} de cada ${r.interval === 1 ? 'mes' : `${r.interval} meses`}${until}`
+    : r.type === 'yearly' ? `cada ${r.interval === 1 ? 'año' : `${r.interval} años`} el ${longDate(input.startDate)}${until}`
     : r.type === 'dateRange' ? `todos los días${until}`
     : r.type === 'specificDates' ? `también ${r.dates.map(longDate).join(', ')}`
     : ''

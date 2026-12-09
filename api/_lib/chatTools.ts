@@ -15,8 +15,8 @@ function eventFields(categories: Category[]) {
     recurrence: {
       type: 'object',
       properties: {
-        type: { type: 'string', enum: ['none', 'daily', 'weekly', 'dateRange', 'specificDates'] },
-        interval: { type: 'integer', description: 'Cada cuántos días o semanas' },
+        type: { type: 'string', enum: ['none', 'daily', 'weekly', 'monthly', 'yearly', 'dateRange', 'specificDates'] },
+        interval: { type: 'integer', description: 'Cada cuántos días, semanas, meses o años' },
         weekdays: { type: 'array', items: { type: 'integer' }, description: '0 = domingo … 6 = sábado' },
         until: text('Último día YYYY-MM-DD'),
         dates: { type: 'array', items: { type: 'string' }, description: 'Fechas adicionales para specificDates' },

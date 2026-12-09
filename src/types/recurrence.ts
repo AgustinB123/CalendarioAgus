@@ -17,6 +17,13 @@ export type RecurrenceConfig =
       until?: ISODate
       excludedDates?: ISODate[]
     }
+  /**
+   * Mismo día del mes cada `interval` meses (1 = todos los meses). Si el mes no tiene ese día
+   * (31 en abril), cae el último día del mes.
+   */
+  | { type: 'monthly'; interval: number; until?: ISODate; excludedDates?: ISODate[] }
+  /** Mismo día y mes cada `interval` años (aniversarios, cumpleaños). El 29/02 cae el 28/02 en años comunes. */
+  | { type: 'yearly'; interval: number; until?: ISODate; excludedDates?: ISODate[] }
   /** Días seguidos desde `startDate` del evento hasta `until`, inclusive. */
   | { type: 'dateRange'; until: ISODate; excludedDates?: ISODate[] }
   /** Fechas sueltas adicionales a `startDate`, sin patrón. */

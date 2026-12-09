@@ -2,7 +2,7 @@ import type { EventItem, ISODate, LocalTime, RecurrenceConfig, ReminderChannel, 
 import { addDays, endOfMonthSpan, range, startOfWeek, toMinutes, weekdayOf } from './dates'
 
 export type Repeat =
-  | 'none' | 'tomorrow' | 'dateRange' | 'alternate' | 'weekdays' | 'daily' | 'weekly' | 'specificDates'
+  | 'none' | 'tomorrow' | 'dateRange' | 'alternate' | 'weekdays' | 'daily' | 'weekly' | 'monthly' | 'yearly' | 'specificDates'
 
 export type Duration = 'week' | 'twoWeeks' | 'month' | 'date' | 'forever'
 
@@ -52,7 +52,7 @@ export function initialValues(event: EventItem | undefined, draft: Draft, catego
     startTime: schedule.allDay ? '09:00' : schedule.startTime,
     endTime: schedule.allDay ? '10:00' : schedule.endTime,
     repeat: repeatOf(rule, event.startDate, isPlainWeekly),
-    interval: rule.type === 'daily' || rule.type === 'weekly' ? rule.interval : 1,
+    interval: rule.type === 'daily' || rule.type === 'weekly' || rule.type === 'monthly' || rule.type === 'yearly' ? rule.interval : 1,
     weekdays: rule.type === 'weekly' ? [...rule.weekdays] : [startDay],
     duration: rule.type === 'none' ? 'month' : 'until' in rule && rule.until ? 'date' : 'forever',
     until: 'until' in rule ? (rule.until ?? '') : '',
@@ -127,6 +127,9 @@ function buildRecurrence(v: FormValues & { date: ISODate }, original?: EventItem
       const [first = weekdayOf(v.date), ...rest] = v.repeat === 'weekly' ? [weekdayOf(v.date)] : v.weekdays
       return { type: 'weekly', interval: v.interval, weekdays: [first, ...rest], until, excludedDates }
     }
+    case 'monthly':
+    case 'yearly':
+      return { type: v.repeat, interval: v.interval, until, excludedDates }
     case 'dateRange':
       return { type: 'dateRange', until: until ?? v.date, excludedDates }
     case 'specificDates':

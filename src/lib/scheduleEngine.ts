@@ -1,5 +1,5 @@
 import type { EventItem, ISODate } from '../types/index.js'
-import { addDays, diffDays, formatDuration, startOfWeek, toMinutes, toTime, weekdayOf } from './dates.js'
+import { addDays, daysInMonth, diffDays, formatDuration, startOfWeek, toMinutes, toTime, weekdayOf } from './dates.js'
 
 export const DAY_START = 8 * 60
 export const DAY_END = 23 * 60
@@ -32,6 +32,12 @@ export function occursOn(event: EventItem, date: ISODate): boolean {
   if (rule.until && date > rule.until) return false
   if (rule.type === 'dateRange') return true
   if (rule.type === 'daily') return offset % Math.max(1, rule.interval) === 0
+  if (rule.type === 'monthly' || rule.type === 'yearly') {
+    const months = (Number(date.slice(0, 4)) - Number(event.startDate.slice(0, 4))) * 12 + Number(date.slice(5, 7)) - Number(event.startDate.slice(5, 7))
+    const step = Math.max(1, rule.interval) * (rule.type === 'yearly' ? 12 : 1)
+    // Si el mes no tiene ese día, cae el último.
+    return months % step === 0 && Number(date.slice(8)) === Math.min(Number(event.startDate.slice(8)), daysInMonth(date))
+  }
   const weeks = diffDays(startOfWeek(event.startDate), startOfWeek(date)) / 7
   return rule.weekdays.includes(weekdayOf(date)) && weeks % Math.max(1, rule.interval) === 0
 }

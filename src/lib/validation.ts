@@ -39,6 +39,9 @@ function recurrence(v: unknown): RecurrenceConfig | null {
   switch (v.type) {
     case 'daily':
       return isInt(v.interval, 1, 366) ? { type: 'daily', interval: v.interval, ...until, ...common } : null
+    case 'monthly':
+    case 'yearly':
+      return isInt(v.interval, 1, 120) ? { type: v.type, interval: v.interval, ...until, ...common } : null
     case 'weekly': {
       if (!isInt(v.interval, 1, 366) || !Array.isArray(v.weekdays) || !v.weekdays.every((d) => isInt(d, 0, 6))) return null
       const [first, ...rest] = [...new Set(v.weekdays as Weekday[])]

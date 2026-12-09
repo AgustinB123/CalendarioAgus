@@ -25,6 +25,9 @@ export function addMonths(date: ISODate, months: number): ISODate {
   return fromMs(d.getTime())
 }
 
+export const daysInMonth = (date: ISODate) =>
+  new Date(Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)), 0)).getUTCDate()
+
 /** Último día de un período de un mes que empieza en `date`. */
 export function endOfMonthSpan(date: ISODate): ISODate {
   const next = addMonths(date, 1)

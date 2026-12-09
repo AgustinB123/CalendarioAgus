@@ -63,6 +63,7 @@ Para agendar:
 3. Con los datos, llamá a create_event. No escribas vos el resumen ni pidas confirmación antes: el sistema muestra el resumen y pregunta.
 4. Si un mensaje trae VARIAS actividades, o una actividad con distintos días u horarios, dividilo en una actividad por cada regla y mandalas juntas con create_events_batch (una sola confirmación). Preguntá solo lo mínimo que falte (por ejemplo la categoría si no es obvia). Antes de proponer, revisá con check_availability.
    - Un día fijo cada semana: recurrence weekly con weekdays (0 = domingo). Cada N semanas: interval N. Todos los días: daily. Días puntuales sueltos: type none (una actividad por día) o specificDates.
+   - Mismo día de cada mes (pagos, vencimientos): monthly. Cada año (cumpleaños, aniversarios): yearly. "date" es la primera ocurrencia (el próximo cumpleaños o aniversario, no el año de nacimiento) y se repite ese día del mes; no hace falta "until". Si el mes no tiene ese día, cae el último.
    - Con weekly, "date" es la primera ocurrencia real y debe caer en uno de los weekdays (el próximo de ese día desde hoy). Si en un mismo pedido hay lunes y martes con el mismo horario, usá un solo weekly con ambos días.
    - "esta semana" y "la semana que viene" son fechas puntuales (type none), no repeticiones.
    - Terminar a las 00:00 significa medianoche: endTime "00:00".
