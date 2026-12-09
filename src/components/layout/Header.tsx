@@ -19,7 +19,10 @@ export function Header({ role, onRequestAdmin, onExitAdmin, onOpenNotifications,
         <div className="flex min-w-0 items-center gap-3">
           <Avatar src={isAdmin ? (profilePhotos.admin ?? profilePhotos.avatar) : profilePhotos.avatar} glowing={isAdmin} />
           <div className="min-w-0">
-            <h1 className="text-lg leading-tight font-bold sm:text-xl">Agenda Agustín</h1>
+            <h1 className="flex items-center gap-2 text-lg leading-tight font-bold sm:text-xl">
+              <img src="/images/profile/logo.png" alt="" width={32} height={32} className="size-7 shrink-0 rounded-lg ring-1 ring-amber-300/30 sm:size-8" />
+              <span className="min-w-0">Agenda Agustín</span>
+            </h1>
             <p key={role} className={`fade-in mt-0.5 inline-block rounded-full border px-2 text-xs ${isAdmin ? 'border-amber-400/50 bg-amber-400/10 text-amber-300' : 'border-white/10 text-zinc-400'}`}>
               {isAdmin ? 'Agustín Brites · Control total' : 'Vista Invitado'}
             </p>
